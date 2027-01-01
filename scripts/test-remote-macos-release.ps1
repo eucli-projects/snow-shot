@@ -13,7 +13,7 @@ $version = [regex]::Match((Get-Content -Raw (Join-Path (Split-Path -Parent $PSSc
 $settings = @{ WhatIf = $true }
 $windows = @(& $publisher @settings)
 if ($windows.Count -ne 52 -or @($windows | Where-Object { $_ -like '*-macos-*.dmg*' }).Count) { throw 'Windows preview changed unexpectedly.' }
-$combined = @(& $publisher @settings -MacHost 'mac.invalid' -MacUser 'test' -MacProjectDirectory '/Users/test/snow-apps')
+$combined = @(& $publisher @settings -MacHost 'mac.invalid' -MacUser 'test' -MacProjectDirectory '/opt/snow-apps-fixture')
 if ($combined.Count -ne 59 -or $combined[-1] -cne 'install-snow-shot-macos.sh') { throw 'Combined preview has the wrong file order/count.' }
 foreach ($name in @("snow-shot-$version-macos-arm64.dmg", "snow-shot-$version-macos-arm64.dmg.sha256", "snow-shot-mini-$version-macos-arm64.dmg", "snow-shot-mini-$version-macos-arm64.dmg.sha256", "snow-shot-$version-macos-x86_64.dmg", "snow-shot-$version-macos-x86_64.dmg.sha256", 'install-snow-shot-macos.sh')) {
     if ($combined -cnotcontains $name) { throw "Missing macOS artifact: $name" }
@@ -21,11 +21,11 @@ foreach ($name in @("snow-shot-$version-macos-arm64.dmg", "snow-shot-$version-ma
 if (@($combined | Where-Object { $_ -like 'snow-shot-mini-*-macos-x86_64*' -or $_ -like '*-macos-x64*' }).Count) {
     throw 'Intel releases must contain Full only and use the x86_64 asset suffix.'
 }
-$armOnly = @(& $publisher @settings -MacHost 'mac.invalid' -MacUser 'test' -MacProjectDirectory '/Users/test/snow-apps' -MacArchitectures arm64)
+$armOnly = @(& $publisher @settings -MacHost 'mac.invalid' -MacUser 'test' -MacProjectDirectory '/opt/snow-apps-fixture' -MacArchitectures arm64)
 if ($armOnly.Count -ne 57 -or @($armOnly | Where-Object { $_ -like '*-macos-x86_64*' }).Count) {
     throw 'Explicit ARM64 preview must preserve the paired macOS release.'
 }
-$intelOnly = @(& $publisher @settings -MacHost 'mac.invalid' -MacUser 'test' -MacProjectDirectory '/Users/test/snow-apps' -MacArchitectures x64)
+$intelOnly = @(& $publisher @settings -MacHost 'mac.invalid' -MacUser 'test' -MacProjectDirectory '/opt/snow-apps-fixture' -MacArchitectures x64)
 if ($intelOnly.Count -ne 55 -or $intelOnly -cnotcontains "snow-shot-$version-macos-x86_64.dmg" -or
     @($intelOnly | Where-Object { $_ -like '*-macos-arm64*' -or $_ -like 'snow-shot-mini-*-macos-*' }).Count) {
     throw 'Explicit Intel preview must select only the Intel Full DMG.'
@@ -49,7 +49,7 @@ try {
     # single-architecture entry point remains ARM64 Full+Mini by default.
     $wrapper = Get-Content -Raw (Join-Path $PSScriptRoot 'package-snow-shot-remote-macos.ps1')
     $requestBuilder = [scriptblock]::Create(($wrapper -split '\$encoded =', 2)[0] + "`n" + '$request | ConvertTo-Json -Compress')
-    $parameters = @{ MacHost = 'mac.invalid'; MacUser = 'test'; MacProjectDirectory = '/Users/test/snow-apps';
+    $parameters = @{ MacHost = 'mac.invalid'; MacUser = 'test'; MacProjectDirectory = '/opt/snow-apps-fixture';
         Version = $version; OutputDirectory = $fixture }
     $request = (& $requestBuilder @parameters) | ConvertFrom-Json
     if ($request.architecture -cne 'arm64' -or ($request.editions -join ',') -cne 'Full,Mini') {

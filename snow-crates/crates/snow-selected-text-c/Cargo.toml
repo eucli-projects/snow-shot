@@ -13,3 +13,6 @@ language-detection = ["dep:snow-language-detection-c"]
 [dependencies]
 snow-selected-text = { path = "../snow-selected-text" }
 snow-language-detection-c = { path = "../snow-language-detection-c", optional = true }
+
+[lints]
+workspace = true

@@ -323,9 +323,8 @@ and `idle` for the effect of explicit preparation after the same 200 ms pause.
 Compare `cold` and `immediate` for capture without a pause. Include setup time
 when evaluating work on the critical path. The timed capture covers the desktop
 C API through layout validation. The benchmark also checks every returned
-BGRA buffer outside the timed interval. It saves no images. For
-shortcut-to-overlay timings and pixel checks, see the
-[Qt startup benchmark](../../snow_shot/tests/macos_screenshots.md#capture-startup-benchmark).
+BGRA buffer outside the timed interval. It saves no images (for shortcut-to-overlay
+timings and pixel checks, refer to the upstream macOS Qt startup benchmark).
 
 ## Historical validation record (2026-09-16)
 

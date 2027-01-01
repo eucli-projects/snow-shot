@@ -23,3 +23,6 @@ serde_json.workspace = true
 name = "visual-region-detector"
 path = "src/main.rs"
 required-features = ["file-io"]
+
+[lints]
+workspace = true

@@ -17,3 +17,6 @@ snow-recording-export = { path = "../snow-recording-export" }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 snow-macos = { path = "../snow-macos" }
+
+[lints]
+workspace = true

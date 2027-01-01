@@ -747,8 +747,7 @@ grace. Logs report macOS physical footprint (including compressed memory) and
 allocator-reported released bytes separately.
 
 Windows and macOS also release raster buffers when a capture ends or a reusable
-window closes. The [native window reclamation benchmark](snow_shot/tests/macos_window_reclamation_benchmark.md)
-compares Cocoa teardown and reuse separately from idle heap trimming.
+window closes (with Cocoa teardown and reuse benchmarked separately from idle heap trimming).
 
 Focused checks:
 
@@ -941,20 +940,13 @@ repeat recognition with the same cache to verify offline reuse.
 
 ## Screenshots
 
-See [macOS screenshot support and validation](snow_shot/tests/macos_screenshots.md)
-for supported workflows, point-based editing, mixed-display export sizing,
-permission recovery, targeted checks and native hardware acceptance steps.
-Screenshot capture uses ScreenCaptureKit; Windows-only backend preferences remain
-stored but are not used on macOS.
-
-See [macOS cursor coordination](snow_shot/tests/macos_cursors.md) for the shared
-screenshot, recording and pinned-window cursor contract and the native checks
-required when upgrading Qt or macOS.
+macOS screenshot capture uses ScreenCaptureKit with point-based editing and
+mixed-display export sizing; Windows-only backend preferences remain stored but
+are not used on macOS. Shared screenshot, recording, and pinned-window cursor
+coordination should be re-verified when upgrading Qt or macOS.
 
 ## Pin to Screen
 
-See [macOS pinned-window validation](snow_shot/tests/macos_pinned_windows.md) for
-placement semantics, targeted tests, and the hardware qualification checklist.
 Pinned windows use logical desktop pixels for position, size, interaction, and
 restore. A 300×200 selection stays 300×200 on both Retina and non-Retina displays;
 its full-resolution image remains independent of window geometry. Pins and their

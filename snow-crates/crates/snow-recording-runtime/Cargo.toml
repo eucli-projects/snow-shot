@@ -96,3 +96,6 @@ bench-synthetic-input = ["snow-recording-effects/bench-synthetic-input", "snow-r
 
 [target.'cfg(target_os = "macos")'.dependencies]
 snow-macos = { path = "../snow-macos" }
+
+[lints]
+workspace = true

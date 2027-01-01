@@ -100,3 +100,9 @@ incremental = true
 
 [profile.bench]
 debug = true
+[workspace.lints.clippy]
+dbg_macro = "deny"
+todo = "deny"
+unimplemented = "deny"
+cognitive_complexity = "warn"
+complexity = "warn"

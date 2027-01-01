@@ -1,27 +1,35 @@
-# Developing Snow Shot
+> 归属：[仓库总入口](../README.md) · [文档总索引](README.md)
 
-Snow Shot uses C++ / Qt for its desktop interface and Rust for native services.
-Start with the platform instructions below, and follow [AGENTS.md](../AGENTS.md)
-and the [contribution guidelines](../CONTRIBUTING.md) when preparing a change.
+# 开发、构建与编码规范
 
-## Get the source
+Snow Shot 使用 **C++20 / Qt 6.12 LTS** 构建桌面界面，使用 **Rust（Edition 2024）** 构建原生截图、录屏、OCR、MCP 等底层服务，并在本仓叠加了纯 Go 跨栈测试与治理底座（见 [测试与治理底座指南](testing.md)）。
+
+## 项目结构与多协议边界
+
+| 目录 | 职责 | 协议 |
+| --- | --- | --- |
+| `snow_shot/` | 主应用（`src/{app,image,network,platform,presentation,storage}`、`tests/`、`resources/`、`i18n/`） | GPL-3.0-or-later |
+| `snow_image/`、`snow-crates/`、`snow_rust_ffi/` | 图像编解码、Rust 工作区与 C FFI 静态库 | GPL-3.0-or-later |
+| `ant_design_qt/`、`snow_memory/` | Qt 组件库与内存辅助库 | Apache-2.0（`snow_memory` 随仓声明） |
+| `snow-draw-engine/`、`snow_draw_qt/` | 绘图引擎 Rust 子模块与 Qt 画布子模块 | Apache-2.0 |
+| `snow-crates/crates/simd-paddle-ocr-rs/` | 本地 OCR 推理子模块（独立 nightly 工具链与锁文件） | Apache-2.0 |
+| `snow_shot/rust/snow-shot-updater/`、`snow_shot/rust/snow-shot-mcp/` | 更新器子模块与 MCP stdio 桥接 | GPL-3.0-only |
+| `.dev-tools/` | 与产品源码物理隔离的纯 Go 测试与治理底座 | 随仓维护 |
+
+> 协议纪律：新增或改动代码须遵循各目录原有许可边界；新增第三方依赖后须运行 `scripts/collect-third-party-licenses.ps1` 并同步更新对应 `THIRD_PARTY_NOTICES.md`。`SNOW_APPS_API_BASE_URL` 按 preset 注入，严禁硬编码端点或凭据。
+
+## 获取源码与子模块
 
 ```sh
-git clone --recurse-submodules https://github.com/mg-chao/snow-apps.git
-cd snow-apps
-```
-
-For an existing checkout, initialize its submodules with:
-
-```sh
+git clone --recurse-submodules https://github.com/eucli-projects/snow-shot.git
+cd snow-shot
+# 已有检出目录初始化子模块：
 git submodule update --init --recursive
 ```
 
-## Windows
+## Windows 构建
 
-The toolchain requires Visual Studio 2026 developer tools, MSVC 14.51,
-CMake 4.2+, Rust 1.97.1, and the repository-managed Qt / vcpkg dependencies.
-Run these commands from the repository root in PowerShell:
+工具链要求：Visual Studio 2026（MSVC 14.51+）、CMake 4.2+、Rust 1.97.1+ 及仓库托管的 vcpkg / 静态 Qt 6.12 LTS（详见 `scripts/build-toolchain.json` 与 `scripts/qt-toolchain.json`）。
 
 ```powershell
 ./scripts/bootstrap.ps1
@@ -29,125 +37,36 @@ Run these commands from the repository root in PowerShell:
 ./scripts/run-snow-shot.ps1
 ```
 
-For ARM64 prerequisites, native validation, and packaging, follow the
-[Windows ARM64 guide](../docs-windows-arm64-build.md).
+- 常用预设：`windows-msvc-debug`、`windows-msvc-performance`、`snow-shot-msvc-release`、`snow-shot-msvc-fast`。
+- 性能基准必须使用 Release 模式的 `windows-msvc-performance`（不可使用 Debug、release 或 fast 预设）。
+- Windows ARM64 构建与打包见 [docs-windows-arm64-build.md](../docs-windows-arm64-build.md)。
+- macOS（15+）构建与打包见 [docs-macos-build.md](../docs-macos-build.md)。
 
-## macOS
+## 聚焦测试与格式检查
 
-Follow the [macOS build guide](../docs-macos-build.md) to provision Xcode,
-Qt 6.12.0, Rust, and the native dependencies. An Apple Silicon development build:
+- **聚焦运行原则**：业务代码改动后优先仅运行覆盖本次改动的测试目标，除非明确需要全量验收否则避免盲跑庞大全量 CTest 或全量 Cargo Workspace 测试：
+  - C++ 定向测试：`ctest --preset test-windows-msvc-debug -R '<related-test-regex>' --output-on-failure`
+  - Rust 定向测试：在 `snow-crates/` 下运行 `cargo test -p <crate>`（可加 `-- <test_name>`）
+  - 格式与 Lint：`scripts/check-cpp-format.ps1 [-Fix]`、`scripts/check-rust.ps1 [-Fix]`（或 CMake 目标 `snow-format`、`snow-lint`）。
+- **仓库级治理与统一验证**：通过根目录 `eucli-run.json` 调度，日常快检运行 `go -C .dev-tools run ./cmd/run-actions --root .. verify-fast`（详见 [测试与治理底座指南](testing.md)）。
 
-```sh
-scripts/bootstrap-macos.sh snow-shot-macos-arm64-debug
-scripts/build.sh snow-shot-macos-arm64-debug --target snow_shot
-scripts/run-snow-shot.sh snow-shot-macos-arm64-debug --no-build
-```
+## 编码风格与国际化约定
 
-Intel Macs use the corresponding `snow-shot-macos-x64-debug` preset.
-Release packaging has additional toolchain and signing requirements; use the
-platform guide rather than copying development build output into a release.
+- **C++**：遵循 `.clang-format`（LLVM 风格、4 空格、100 列、严告警；开启 `SNOW_APPS_ENABLE_CLANG_TIDY=ON` 时强制 `.clang-tidy`）；头文件全小写无分隔符，`snow_shot::presentation` 命名空间，`PascalCase` 类名与 `camelCase` 函数名（`ant_design_qt` 沿用 `snake_case` 文件名）。
+- **Rust**：Edition 2024，`rustfmt.toml`（100 列），`cargo clippy -D warnings` 须通过；crate 命名采用 `snow-*`。
+- **库接口演化**：仓内自研库与 FFI 接口面向本应用演进，替换接口时同步迁移仓内全部调用方与测试并移除旧入口，不保留无需求支撑的空兼容层。
+- **国际化（i18n）**：
+  - 源语言为 `en_US`，全部用户可见文案必须以英文经 Qt 翻译 API（`tr()`、`QCoreApplication::translate()`、`QT_TRANSLATE_NOOP` 等）包装，禁止在 C++ 中硬编码中文；
+  - 稳定 ID、配置键、对象名与协议值一律使用 `QStringLiteral`，禁止混用翻译展示文作稳定身份；
+  - 增改文案后使用应用级目标 `snow_shot_update_translations`（或 `ant_design_qt_update_translations`）提取并补全全部语言目录（无 `type="unfinished"`），并在 `QEvent::LanguageChange` 时重译缓存文本（目录结构见 [snow_shot/i18n/README.md](../snow_shot/i18n/README.md)）。
 
-## Focused validation
+## 子模块维护要点
 
-Run only tests covering your change. The full test suite is not part of the
-default development workflow. Build a related test target before running it:
+- **绘图子模块（`snow-draw-engine` + `snow_draw_qt`）**：共享 C API 变动时须双向同步提交并用 `snow-draw-engine-c` 的 `abi::layout_tests` 与 `snow-canvas-abi-layout-tests` 双端核验。
+- **OCR 子模块（`snow-crates/crates/simd-paddle-ocr-rs`）**：独立于 `snow-crates` workspace，保留独立 nightly 工具链与锁文件，改动前需先在子模块内切出分支。
+- **更新器子模块（`snow_shot/rust/snow-shot-updater`）**：独立 Cargo workspace 与锁文件，内置独立 `snow-diagnostics` 钩子副本。
 
-```sh
-ctest --preset test-windows-msvc-debug -R '<related-test-regex>' --output-on-failure
-```
+## 打包与发布
 
-For Rust changes, run `cargo test -p <crate>` inside `snow-crates/`.
-Use the platform's **performance** preset for related benchmarks.
-See [AGENTS.md](../AGENTS.md) for formatting, linting, translations, and test naming.
-
-## Maintain the drawing submodules
-
-[snow-draw-engine](https://github.com/mg-chao/snow-draw-engine) contains the Rust
-workspace and C API. [snow_draw_qt](https://github.com/mg-chao/snow_draw_qt)
-provides the Qt canvas. Keep both checkouts at the root of Snow Apps. The Qt
-target and the Snow Shot Rust bundle use the same engine checkout.
-[snow-draw-gpui](https://github.com/mg-chao/snow-draw-gpui) is maintained separately.
-
-After building the Windows dependencies, check the shared API from the repository root.
-
-```powershell
-cargo test --locked --manifest-path snow-draw-engine/Cargo.toml -p snow-draw-engine-c abi::layout_tests
-./scripts/build.ps1 -Preset windows-msvc-debug -Target snow-canvas-abi-layout-tests
-ctest --preset test-windows-msvc-debug -R '^snow-canvas-abi-layout-tests$' --output-on-failure
-```
-
-Commit and push changes in each affected repository first. When the C API changes,
-update both revisions together in Snow Apps.
-
-```sh
-git add snow-draw-engine snow_draw_qt
-git commit -m "build(canvas): update drawing submodules"
-```
-
-## Maintain the OCR submodule
-
-[`snow-crates/crates/simd-paddle-ocr-rs/`](../snow-crates/crates/simd-paddle-ocr-rs/)
-is a Git submodule with its own
-[repository](https://github.com/mg-chao/simd-paddle-ocr-rs), history, branches,
-and releases. The parent repository records the exact OCR commit to check out.
-The submodule is excluded from the Snow Crates Cargo workspace so it retains
-its own pinned nightly toolchain and lockfile. Run its Cargo commands from
-the submodule directory.
-
-Submodule updates normally check out a detached HEAD. Before editing OCR code,
-switch to `main` or a feature branch inside the submodule:
-
-```sh
-git -C snow-crates/crates/simd-paddle-ocr-rs switch main
-```
-
-Follow the submodule's README and AGENTS.md for build and validation commands.
-Commit and push OCR changes to its own repository first, then record the new
-revision in the parent repository:
-
-```sh
-git add snow-crates/crates/simd-paddle-ocr-rs
-git commit -m "build(ocr): update simd paddle ocr submodule"
-```
-
-## Maintain the updater submodule
-
-Windows builds of Snow Shot and Snow Shot Mini share the
-[Snow Updater](https://github.com/mg-chao/snow-updater) submodule at
-`snow_shot/rust/snow-shot-updater`. It has its own Cargo workspace and
-lockfile. Both builds and the release script read the public verification
-keys from `resources/update-trusted-keys.json` inside the submodule.
-The submodule includes its own copy of the `snow-diagnostics` panic hook
-so it can build independently. Review changes to the shared hook in
-`snow-crates/crates/snow-diagnostics` for any fixes the updater also needs.
-
-Start a branch from the pinned revision before editing the updater. Run
-the focused tests from the submodule directory.
-
-```sh
-cd snow_shot/rust/snow-shot-updater
-git switch -c fix/updater-change
-cargo test --locked -p snow-shot-updater
-cargo test --locked -p snow-shot-updater --features mini --lib
-```
-
-Commit and push the updater changes to its own repository first. Once the
-desired revision is available there, check it out in the submodule and
-record the new pin from the Snow Shot repository root.
-
-```sh
-git add snow_shot/rust/snow-shot-updater
-git commit -m "build(updater): update snow updater submodule"
-```
-
-## Packaging and releases
-
-- [Release and package-manager maintenance](snow-shot-releases.md)
-- [macOS packaging and local signing](../docs-macos-build.md#app-bundles-and-packaging)
-- [Windows ARM64 release validation](../docs-windows-arm64-build.md#installation-updates-and-release-gates)
-- [Microsoft Store packaging](snow-shot-msix.md)
-
-## README assets
-
-The [README asset notes](images/readme/README.md) document the original feature
-illustrations and the design references used for the project homepage.
+- **FastWindow 商店发布**：由 `.github/workflows/release.yml` 纯手动触发，经 `eucli-projects/fast-window-release-workflows` 完成商店包校验、Release 上传与中心索引原子更新；版本号以根 `release.json` 为商店事实源并与 `CMakeLists.txt` 的 `SNOW_SHOT_VERSION` 通过 `version-check` 强绑定一致。
+- **上游原生打包参考**：[docs/snow-shot-releases.md](snow-shot-releases.md)、[docs/snow-shot-msix.md](snow-shot-msix.md)、[docs-macos-build.md](../docs-macos-build.md)、[docs-windows-arm64-build.md](../docs-windows-arm64-build.md)。

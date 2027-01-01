@@ -15,3 +15,6 @@ snow-ui-selector = { path = "../snow-ui-selector" }
 windows = { workspace = true, features = [
     "Win32_Foundation",
 ] }
+
+[lints]
+workspace = true

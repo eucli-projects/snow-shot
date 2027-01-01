@@ -1,0 +1,2 @@
+# Preserve exact raw bytes of audio regression fixtures (e.g. sample-15s.wav).
+* -text
