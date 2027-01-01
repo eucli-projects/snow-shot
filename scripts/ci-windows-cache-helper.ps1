@@ -47,13 +47,23 @@ switch ($Action) {
         $rustcVer = if ($rustcCmd) { (& $rustcCmd.Source --version) } else { '<missing>' }
         . (Join-Path $PSScriptRoot 'snow-ocr-toolchain.ps1')
         $ocrToolchain = Get-SnowOcrToolchain
+        $ninjaCmd = Get-Command ninja -ErrorAction SilentlyContinue
+        $ninjaVer = if ($ninjaCmd) { (& $ninjaCmd.Source --version) } else { '<missing>' }
+        $clangCmd = Get-Command clang -ErrorAction SilentlyContinue
+        $libclangProbe = @(
+            $env:LIBCLANG_PATH,
+            $(if ($env:VCINSTALLDIR) { Join-Path $env:VCINSTALLDIR 'Tools\Llvm\x64\bin' }),
+            $(if ($env:VCINSTALLDIR) { Join-Path $env:VCINSTALLDIR 'Tools\Llvm\bin' }),
+            $(if ($clangCmd) { Split-Path -Parent $clangCmd.Source }),
+            'C:\Program Files\LLVM\bin'
+        ) | Where-Object { $_ -and (Test-Path -LiteralPath (Join-Path $_ 'libclang.dll') -PathType Leaf) } | Select-Object -First 1
         $drives = Get-PSDrive -PSProvider FileSystem | Where-Object { $_.Name -in @('C', 'D') } |
             ForEach-Object { "$($_.Name): free=$([math]::Round($_.Free/1GB, 1))GB" }
 
         Write-Host "[cache-audit] Host CPU cores: $env:NUMBER_OF_PROCESSORS | Drives: $($drives -join ', ')"
         Write-Host "[cache-audit] MSVC toolset: $env:VCToolsVersion ($msvcBin)"
-        Write-Host "[cache-audit] CMake: $cmakeVer (meets >=4.2: $cmakeOk)"
-        Write-Host "[cache-audit] Rust: $rustcVer | OCR nightly pin: $ocrToolchain"
+        Write-Host "[cache-audit] CMake: $cmakeVer (meets >=4.2: $cmakeOk) | Ninja: $ninjaVer"
+        Write-Host "[cache-audit] Rust: $rustcVer | OCR nightly pin: $ocrToolchain | libclang: $(if ($libclangProbe) { $libclangProbe } else { '<missing>' })"
 
         if ($env:GITHUB_OUTPUT) {
             "cmake_ok=$($cmakeOk.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append

@@ -88,23 +88,7 @@ runs:
         path: C:/snow-ci-tools/cmake-4.2.3
         key: snow-shot-cmake-4.2.3-win64-v1
 
-    - name: Setup Rust stable toolchain (>= 1.97.1)
-      uses: dtolnay/rust-toolchain@stable
-      with:
-        targets: x86_64-pc-windows-msvc
-        components: rustfmt, clippy
-
-    - name: Ensure pinned OCR nightly Rust toolchain
-      shell: pwsh
-      env:
-        OCR_TOOLCHAIN: ${{ steps.probe.outputs.ocr_toolchain }}
-      run: |
-        $ErrorActionPreference = 'Stop'
-        rustc -vV
-        rustup toolchain install $env:OCR_TOOLCHAIN --profile minimal --component rustfmt,clippy --target x86_64-pc-windows-msvc
-        if ($LASTEXITCODE -ne 0) { throw "Failed to install OCR nightly toolchain $env:OCR_TOOLCHAIN" }
-
-    # ---------- L2: vcpkg Static dependency prefix ----------
+    # ---------- L2: vcpkg Static dependency prefix (restore early so deps stage skips Rust on L2 hit) ----------
     - name: Compute L2 vcpkg cache key
       id: vcpkg-key
       shell: pwsh
@@ -121,6 +105,25 @@ runs:
       with:
         path: .tools/vcpkg
         key: ${{ steps.vcpkg-key.outputs.key }}
+
+    # ---------- L1 (Rust): only needed for build stage or when bootstrapping vcpkg on L2 miss ----------
+    - name: Setup Rust stable toolchain (>= 1.97.1)
+      if: inputs.stage == 'build' || steps.vcpkg-cache.outputs.cache-hit != 'true'
+      uses: dtolnay/rust-toolchain@stable
+      with:
+        targets: x86_64-pc-windows-msvc
+        components: rustfmt, clippy
+
+    - name: Ensure pinned OCR nightly Rust toolchain
+      if: inputs.stage == 'build' || steps.vcpkg-cache.outputs.cache-hit != 'true'
+      shell: pwsh
+      env:
+        OCR_TOOLCHAIN: ${{ steps.probe.outputs.ocr_toolchain }}
+      run: |
+        $ErrorActionPreference = 'Stop'
+        rustc -vV
+        rustup toolchain install $env:OCR_TOOLCHAIN --profile minimal --component rustfmt,clippy --target x86_64-pc-windows-msvc
+        if ($LASTEXITCODE -ne 0) { throw "Failed to install OCR nightly toolchain $env:OCR_TOOLCHAIN" }
 
     - name: Build L2 vcpkg Static dependencies (on cache miss)
       if: steps.vcpkg-cache.outputs.cache-hit != 'true'
@@ -181,6 +184,11 @@ runs:
         $sw = [Diagnostics.Stopwatch]::StartNew()
         $cores = [math]::Max(2, [int]$env:NUMBER_OF_PROCESSORS)
         $prefix = Join-Path (Get-Location).Path '.tools\qt\6.12.0\msvc2026_64_static'
+        # Upstream build-static-qt.ps1 downloads the Qt tarball into RUNNER_TEMP/snow-qt-6.12.0-x64
+        # before creating that parent directory; ensure it exists cleanly without modifying upstream script.
+        if (-not [string]::IsNullOrWhiteSpace($env:RUNNER_TEMP)) {
+          New-Item -ItemType Directory -Force -Path (Join-Path $env:RUNNER_TEMP 'snow-qt-6.12.0-x64') | Out-Null
+        }
         Write-Host "[cache-audit] L3 Static Qt MISS — building static Qt 6.12.0 with Parallelism=$cores..."
         pwsh -NoProfile -File scripts/build-static-qt.ps1 `
           -InstallPrefix $prefix `
