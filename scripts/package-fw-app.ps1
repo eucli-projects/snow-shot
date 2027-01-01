@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [string]$OutDir = 'release-raw-artifact',
     [string]$StageDir = '',
@@ -66,15 +66,52 @@ $winExe = [string]$verInfo.windowsExecutable
 
 # 2. Run audited upstream staging unless an explicit pre-staged directory was supplied.
 if ([string]::IsNullOrWhiteSpace($StageDir)) {
+    if (-not $SkipBuild) {
+        . (Join-Path $PSScriptRoot 'snow-build-environment.ps1')
+        . (Join-Path $PSScriptRoot 'snow-build-cache.ps1')
+        $releasePreset = 'snow-shot-msvc-release'
+        $buildDirectory = Resolve-FromRepo "build/$releasePreset"
+        $ocrManifestPath = Resolve-FromRepo 'snow_shot/packaging/snow-shot-ocr-asset-manifest.json'
+        $ocrManifestForward = $ocrManifestPath.Replace('\', '/')
+        $buildEnv = Set-SnowBuildEnvironment -Preset $releasePreset
+        $fingerprint = Get-SnowConfigureFingerprint -Preset $releasePreset -BuildEnvironment $buildEnv
+        $cachePath = Join-Path $buildDirectory 'CMakeCache.txt'
+        $cacheReady = (Test-SnowConfigureState -BuildDirectory $buildDirectory -Fingerprint $fingerprint) -and
+            (Test-Path -LiteralPath $cachePath -PathType Leaf)
+        if ($cacheReady) {
+            $cacheLines = Get-Content -LiteralPath $cachePath
+            $cacheReady = ($cacheLines -contains "SNOW_SHOT_OCR_ASSET_MANIFEST:FILEPATH=$ocrManifestForward") -or
+                ($cacheLines -contains "SNOW_SHOT_OCR_ASSET_MANIFEST:FILEPATH=$ocrManifestPath")
+        }
+        if ($cacheReady) {
+            Write-Host "[package-fw-app] CMake configuration fingerprint unchanged — skipping configure and building snow_shot incrementally."
+        } else {
+            $configureArgs = @(Get-SnowConfigureArguments -Preset $releasePreset -BuildDirectory $buildDirectory)
+            $configureArgs += "-DSNOW_SHOT_OCR_ASSET_MANIFEST=$ocrManifestForward"
+            Write-Host "[package-fw-app] Configuring $releasePreset for FastWindow target snow_shot..."
+            & cmake @configureArgs
+            if ($LASTEXITCODE -ne 0) {
+                throw "Snow Shot release configuration failed ($LASTEXITCODE)."
+            }
+            Save-SnowConfigureState -BuildDirectory $buildDirectory -Fingerprint $fingerprint
+        }
+        # FastWindow ships snow_shot.exe only; building only snow_shot avoids compiling the unused
+        # snow_shot_mini target (~32 min cold & ~40% of build-tree cache) while keeping upstream
+        # package-snow-shot.ps1 untouched for full audited staging and verification.
+        Write-Host "[package-fw-app] Building Release target snow_shot (Parallelism=$Parallelism)..."
+        & cmake --build $buildDirectory --config Release --target snow_shot --parallel $Parallelism
+        if ($LASTEXITCODE -ne 0) {
+            throw "Snow Shot release build failed ($LASTEXITCODE)."
+        }
+    }
+
     $packageArgs = @{
         Architecture = 'x64'
         StageOnly    = $true
+        SkipBuild    = $true
         Parallelism  = $Parallelism
     }
-    if ($SkipBuild) {
-        $packageArgs.SkipBuild = $true
-    }
-    Write-Host "[package-fw-app] Running audited Snow Shot staging (Parallelism=$Parallelism, SkipBuild=$SkipBuild)..."
+    Write-Host "[package-fw-app] Running audited Snow Shot staging (StageOnly + SkipBuild, Parallelism=$Parallelism)..."
     & (Join-Path $PSScriptRoot 'package-snow-shot.ps1') @packageArgs
     if ($LASTEXITCODE -ne 0) {
         throw "Upstream package-snow-shot.ps1 staging failed ($LASTEXITCODE)."

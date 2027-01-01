@@ -84,14 +84,15 @@ jobs:
           key: ${{ steps.setup.outputs.cargo-cache-key }}
 
       - name: Prune incremental build tree & inspect cache size
-        if: ${{ !inputs.skip_build && steps.setup.outputs.build-cache-hit != 'true' }}
+        id: prune-build
+        if: ${{ (success() || failure()) && !inputs.skip_build && steps.setup.outputs.build-cache-hit != 'true' && steps.setup.outputs.build-cache-key != '' }}
         shell: pwsh
         run: |
           pwsh -NoProfile -File scripts/ci-windows-cache-helper.ps1 -Action prune-build-for-cache
           pwsh -NoProfile -File scripts/ci-windows-cache-helper.ps1 -Action report-dir-size -Path "build/snow-shot-msvc-release/cargo" -Label "L6-cargo-target"
 
-      - name: Save L6 incremental build tree cache (on miss)
-        if: ${{ !inputs.skip_build && steps.setup.outputs.build-cache-hit != 'true' }}
+      - name: Save L6 incremental build tree cache (on miss, preserve compiled tree if snow_shot.exe built)
+        if: ${{ (success() || failure()) && !inputs.skip_build && steps.setup.outputs.build-cache-hit != 'true' && steps.prune-build.outputs.has_exe == 'true' }}
         uses: actions/cache/save@v6
         with:
           path: build/snow-shot-msvc-release

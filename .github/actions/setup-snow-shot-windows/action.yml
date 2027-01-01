@@ -253,7 +253,7 @@ runs:
       env:
         CARGO_LOCKS_HASH: ${{ hashFiles('**/Cargo.lock') }}
       run: |
-        $key = "snow-shot-cargo-reg-win64-v1-$env:CARGO_LOCKS_HASH"
+        $key = "snow-shot-cargo-reg-win64-v2-$env:CARGO_LOCKS_HASH"
         "key=$key" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
         Write-Host "[cache-audit] L5 Cargo registry key: $key"
 
@@ -268,7 +268,13 @@ runs:
           ~/.cargo/git/db
         key: ${{ steps.cargo-key.outputs.key }}
         restore-keys: |
+          snow-shot-cargo-reg-win64-v2-
           snow-shot-cargo-reg-win64-v1-
+
+    - name: Prefetch locked Cargo workspaces for offline license audit (on L5 miss)
+      if: inputs.stage == 'build' && steps.cargo-cache.outputs.cache-hit != 'true'
+      shell: pwsh
+      run: pwsh -NoProfile -File scripts/ci-windows-cache-helper.ps1 -Action prefetch-cargo-workspaces
 
     # ---------- L6: Incremental C++/Qt/Rust build tree (build stage only) ----------
     - name: Compute L6 incremental build tree cache key

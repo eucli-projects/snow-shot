@@ -4,6 +4,7 @@ param(
     [ValidateSet(
         'probe-host',
         'compute-qt-abi-key',
+        'prefetch-cargo-workspaces',
         'prune-vcpkg-for-cache',
         'prune-qt-temp',
         'prune-build-for-cache',
@@ -109,6 +110,30 @@ switch ($Action) {
         }
     }
 
+    'prefetch-cargo-workspaces' {
+        . (Join-Path $PSScriptRoot 'snow-ocr-toolchain.ps1')
+        $ocrToolchain = Get-SnowOcrToolchain
+        $manifests = @(
+            @{ Path = (Join-Path $repoRoot 'snow_rust_ffi\Cargo.toml'); Toolchain = '' },
+            @{ Path = (Join-Path $repoRoot 'snow-crates\crates\snow-ocr-process\Cargo.toml'); Toolchain = "+$ocrToolchain" },
+            @{ Path = (Join-Path $repoRoot 'snow_shot\rust\snow-shot-mcp\Cargo.toml'); Toolchain = '' },
+            @{ Path = (Join-Path $repoRoot 'snow_shot\rust\snow-shot-updater\Cargo.toml'); Toolchain = '' }
+        )
+        $sw = [Diagnostics.Stopwatch]::StartNew()
+        foreach ($entry in $manifests) {
+            $cargoArgs = @()
+            if ($entry.Toolchain) { $cargoArgs += $entry.Toolchain }
+            $cargoArgs += @('fetch', '--locked', '--manifest-path', $entry.Path)
+            Write-Host "[cache-audit] Prefetching Cargo workspace: $($entry.Path)"
+            & cargo @cargoArgs
+            if ($LASTEXITCODE -ne 0) {
+                throw "cargo fetch --locked failed for $($entry.Path) ($LASTEXITCODE)"
+            }
+        }
+        $sw.Stop()
+        Write-Host "[cache-audit] Prefetched all 4 Cargo workspaces (incl. offline metadata deps) in $([math]::Round($sw.Elapsed.TotalSeconds, 1))s"
+    }
+
     'prune-vcpkg-for-cache' {
         $vcpkgRoot = Join-Path $repoRoot '.tools\vcpkg'
         foreach ($junk in @('downloads', 'buildtrees', 'packages')) {
@@ -131,16 +156,23 @@ switch ($Action) {
 
     'prune-build-for-cache' {
         $buildDir = Join-Path $repoRoot 'build\snow-shot-msvc-release'
+        $mainExe = Join-Path $buildDir 'snow_shot\Release\snow_shot.exe'
+        $hasExe = Test-Path -LiteralPath $mainExe -PathType Leaf
         if (Test-Path -LiteralPath $buildDir -PathType Container) {
-            # Drop non-incremental packaging temp stages & oversized debug PDBs to keep cache lean.
+            # Drop non-incremental packaging temp stages & oversized linker PDBs while keeping vc*.pdb
+            # compiler databases intact so MSBuild incremental builds do not recompile .cpp sources.
             Get-ChildItem -LiteralPath $buildDir -Directory -ErrorAction SilentlyContinue |
                 Where-Object { $_.Name -like 'ocr-runtime-prepare-*' -or $_.Name -eq 'symbols' -or $_.Name -eq '_CPack_Packages' } |
                 ForEach-Object { Remove-IfExists $_.FullName }
             Get-ChildItem -LiteralPath $buildDir -Recurse -File -Include '*.pdb', '*.ipdb', '*.iobj' -ErrorAction SilentlyContinue |
+                Where-Object { $_.Name -notlike 'vc*.pdb' } |
                 Remove-Item -Force -ErrorAction SilentlyContinue
         }
         $sizeMiB = Get-DirectorySizeMiB $buildDir
-        Write-Host "[cache-audit] Pruned build/snow-shot-msvc-release ready for cache save: $sizeMiB MiB"
+        Write-Host "[cache-audit] Pruned build/snow-shot-msvc-release ready for cache save: $sizeMiB MiB (has_exe=$hasExe)"
+        if ($env:GITHUB_OUTPUT) {
+            "has_exe=$($hasExe.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+        }
     }
 
     'report-dir-size' {
