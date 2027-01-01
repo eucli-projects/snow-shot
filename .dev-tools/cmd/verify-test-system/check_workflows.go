@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"eucli-test-base-devtools/common/toolutil"
@@ -474,5 +475,64 @@ func checkActionManifest(absRoot string) []toolutil.Finding {
 			FixHint: "将 verify-all 指向 ci-route 并通过 verify-all-local 提供离线本地兜底",
 		})
 	}
+	findings = append(findings, checkActionIgnoreGlobQuoting(parsed.Actions)...)
 	return findings
+}
+
+func checkActionIgnoreGlobQuoting(actions map[string]json.RawMessage) []toolutil.Finding {
+	names := make([]string, 0, len(actions))
+	for name := range actions {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+
+	var findings []toolutil.Finding
+	for _, name := range names {
+		cmdStr := extractActionCommandString(actions[name])
+		if cmdStr == "" || !strings.Contains(cmdStr, "--ignore") {
+			continue
+		}
+		if badArg := findUnquotedIgnoreGlob(cmdStr); badArg != "" {
+			findings = append(findings, toolutil.Finding{
+				RuleID:  "ACT-01",
+				File:    "eucli-run.json",
+				Message: "动作 " + name + " 的 --ignore 通配符参数未加双引号（在 Linux sh -c 下会被提前展开）: " + badArg,
+				FixHint: `使用双引号包裹通配符参数，例如 --ignore "` + badArg + `"`,
+			})
+		}
+	}
+	return findings
+}
+
+func extractActionCommandString(raw json.RawMessage) string {
+	var str string
+	if err := json.Unmarshal(raw, &str); err == nil {
+		return str
+	}
+	var obj struct {
+		Command string `json:"command"`
+	}
+	if err := json.Unmarshal(raw, &obj); err == nil {
+		return obj.Command
+	}
+	return ""
+}
+
+func findUnquotedIgnoreGlob(cmdStr string) string {
+	fields := strings.Fields(cmdStr)
+	for i := 0; i < len(fields); i++ {
+		if fields[i] == "--ignore" && i+1 < len(fields) {
+			next := fields[i+1]
+			if strings.ContainsAny(next, "*?") && !strings.HasPrefix(next, `"`) && !strings.HasPrefix(next, `'`) {
+				return next
+			}
+		}
+		if strings.HasPrefix(fields[i], "--ignore=") {
+			val := strings.TrimPrefix(fields[i], "--ignore=")
+			if strings.ContainsAny(val, "*?") && !strings.HasPrefix(val, `"`) && !strings.HasPrefix(val, `'`) {
+				return val
+			}
+		}
+	}
+	return ""
 }

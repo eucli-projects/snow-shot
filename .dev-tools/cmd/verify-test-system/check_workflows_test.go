@@ -427,3 +427,29 @@ jobs:
 		})
 	}
 }
+
+func TestActionManifestRejectsUnquotedIgnoreGlob(t *testing.T) {
+	root := seedValidMiniRepo(t)
+	badManifest := `{
+  "actions": {
+    "atom-doc-check": "go -C .dev-tools run ./cmd/verify-doc-check --root .. --ignore licenses/**",
+    "verify-static": "go -C .dev-tools run ./cmd/run-actions --root .. atom-doc-check",
+    "verify-unit": "go -C .dev-tools test ./...",
+    "verify-fast": "go -C .dev-tools run ./cmd/run-actions --root .. verify-static verify-unit",
+    "verify-all": "go -C .dev-tools run ./cmd/ci-route --root .. --action verify-all --local-action verify-all-local",
+    "verify-all-local": "go -C .dev-tools run ./cmd/run-actions --root .. verify-fast"
+  }
+}`
+	if err := os.WriteFile(filepath.Join(root, "eucli-run.json"), []byte(badManifest), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	assertHitsRule(t, root, "ACT-01")
+
+	goodManifest := strings.ReplaceAll(badManifest, "--ignore licenses/**", `--ignore "licenses/**"`)
+	if err := os.WriteFile(filepath.Join(root, "eucli-run.json"), []byte(goodManifest), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if findings := auditRepo(root); len(findings) > 0 {
+		t.Fatalf("expected 0 findings with quoted --ignore glob, got: %+v", findings)
+	}
+}
