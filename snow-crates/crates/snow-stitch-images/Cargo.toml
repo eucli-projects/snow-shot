@@ -78,3 +78,6 @@ required-features = ["full-image-io"]
 [[example]]
 name = "stitch_test_frames"
 required-features = ["full-image-io"]
+
+[lints]
+workspace = true

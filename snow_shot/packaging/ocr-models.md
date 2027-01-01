@@ -62,8 +62,7 @@ each accelerated session preparation, recognition or grouping attempt and
 before switching to CPU. A crash during confirmed GPU work suspends acceleration
 until Snow Shot restarts. The host keeps the saved preference, warns once and
 retries live work in order on a fresh CPU worker. Earlier workers lack these
-reports and use normal crash handling. See
-[`PROTOCOL.md`](../../snow-crates/crates/snow-ocr-process/PROTOCOL.md).
+reports and use normal crash handling. See [`protocol.md`](../../snow-crates/crates/snow-ocr-process/protocol.md).
 
 Recognition and callback delivery are FIFO across interactive and prefetch work.
 The single inference executor can overlap the next image transfer. Model/settings

@@ -1,0 +1,23 @@
+name: Doc Check
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+
+jobs:
+  doc-check:
+    uses: eucli-projects/eucli-doc-manager/.github/workflows/reusable-doc-check.yml@main
+    with:
+      ignore: 'licenses/**,**/THIRD_PARTY_NOTICES.md,snow-crates/crates/simd-paddle-ocr-rs/**,snow-draw-engine/**,snow_draw_qt/**,snow_shot/rust/snow-shot-updater/**'

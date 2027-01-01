@@ -9,3 +9,6 @@ crate-type = ["staticlib", "rlib"]
 
 [dependencies]
 whatlang.workspace = true
+
+[lints]
+workspace = true

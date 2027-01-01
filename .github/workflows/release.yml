@@ -1,0 +1,79 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: '预演商店打包、离线验收与索引预览（不推送 GitHub Release 与索引仓）'
+        type: boolean
+        required: false
+        default: true
+      force:
+        description: '覆盖同版本已存在的 Release 资产与索引快照'
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Precheck & Package Windows App
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Setup Go (.dev-tools)
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: .dev-tools/go.mod
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+
+      - name: Check FastWindow version and manifest consistency
+        run: go -C .dev-tools run ./cmd/run-actions --root .. version-check
+
+      - name: Run unit tests (verify-unit)
+        run: go -C .dev-tools run ./cmd/run-actions --root .. verify-unit
+
+      - name: Build & stage raw Windows portable ZIP
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          throw 'Cloud Windows native build/packaging (static Qt 6.12 + vcpkg prebuilt cache + raw portable ZIP staging) is not wired yet. Refusing to upload an unbuilt placeholder package.'
+
+      - name: Upload raw Windows app ZIP artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: fw-app-raw
+          path: release-raw-artifact/*.zip
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Pack Store ZIP, Verify & Publish
+    needs: build
+    permissions:
+      contents: write
+    uses: eucli-projects/fast-window-release-workflows/.github/workflows/release-fw-app.yml@main
+    with:
+      app_dir: '.'
+      artifact_name: 'fw-app-raw'
+      dry_run: ${{ inputs.dry_run }}
+      force: ${{ inputs.force }}
+      domain_ref: 'main'
+      core_ref: 'main'
+    secrets:
+      INDEX_REPO_TOKEN: ${{ secrets.INDEX_REPO_TOKEN }}

@@ -33,3 +33,6 @@ windows = { workspace = true, features = [
 
 [dependencies]
 snow-core = { path = "../snow-core" }
+
+[lints]
+workspace = true

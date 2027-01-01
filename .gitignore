@@ -1,3 +1,14 @@
+# === Base (eucli-repo-base): 通用临时产物、本机私有配置与系统杂项 ===
+.tmp/
+.cache/
+.dev-workspace/
+release-raw-artifact/
+.env
+.env.local
+.env.*.local
+*.local.json
+
+# === Overlay: Snow Shot 原有忽略规则 ===
 # Local agent state
 /.agents/
 /.codex/

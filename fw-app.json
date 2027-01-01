@@ -1,0 +1,12 @@
+{
+  "type": "desktop-app",
+  "id": "snow-shot",
+  "name": "Snow Shot",
+  "description": "开源截图、标注、贴图、本地 OCR 与录屏桌面工具（FastWindow 生态适配版）",
+  "versionSource": "release.json",
+  "package": {
+    "windowsExecutable": "bin/snow_shot.exe",
+    "icon": "snow_shot/resources/app-icon.svg"
+  },
+  "commands": []
+}

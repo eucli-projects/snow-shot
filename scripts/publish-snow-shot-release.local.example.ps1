@@ -7,7 +7,7 @@ $releaseSettings = @{
     # With MacHost configured, both platforms package concurrently and publish together.
     MacHost = 'YOUR_MAC_SSH_HOST'
     MacUser = 'YOUR_MAC_SSH_USER'
-    MacProjectDirectory = '/Users/YOUR_USER/workspaces/snow-apps'
+    MacProjectDirectory = '<YOUR_MAC_PROJECT_DIRECTORY>'
     # Full for both architectures; Mini is packaged for ARM64 only.
     MacArchitectures = @('arm64', 'x64')
     WebsiteDirectory = 'D:/snow-apps-site'

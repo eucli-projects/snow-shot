@@ -9,3 +9,6 @@ snow-media = { path = "../snow-media" }
 
 [dev-dependencies]
 proptest = "1.11.0"
+
+[lints]
+workspace = true

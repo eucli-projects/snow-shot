@@ -40,13 +40,10 @@ pwsh -File scripts/bootstrap.ps1 -Architecture x64 -Preset snow-shot-msvc-store-
 
 Rebuild afterward without `-SkipBuild`.
 
-Before submission, review the [English privacy policy](snow-shot-privacy-policy.en.md),
-[Chinese privacy policy](snow-shot-privacy-policy.zh-CN.md), and internal
-[publisher review appendix](snow-shot-privacy-publisher-review.md). Confirm the
-outstanding deployment facts and approve the public text. Publish it through the
-website project at `D:\snow-apps-site`, then verify the live page at
-`https://snowshot.top/privacy.html`. Local package and website builds do not confirm
-live publication or how the deployed service handles data.
+Before Microsoft Store submission, review the upstream privacy policy texts and
+publisher checklist in `mg-chao/snow-shot`, confirm outstanding deployment facts,
+and verify the live privacy page before publishing. Local package and website
+builds do not confirm live publication or how the deployed service handles data.
 
 ## Build the submission package
 

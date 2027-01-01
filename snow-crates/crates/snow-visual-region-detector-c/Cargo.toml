@@ -9,3 +9,6 @@ crate-type = ["staticlib", "rlib"]
 
 [dependencies]
 visual-region-detector = { path = "../visual-region-detector", default-features = false }
+
+[lints]
+workspace = true
