@@ -106,11 +106,12 @@ runs:
         path: .tools/vcpkg
         key: ${{ steps.vcpkg-key.outputs.key }}
 
-    # ---------- L1 (Rust): only needed for build stage or when bootstrapping vcpkg on L2 miss ----------
-    - name: Setup Rust stable toolchain (>= 1.97.1)
-      if: inputs.stage == 'build' || steps.vcpkg-cache.outputs.cache-hit != 'true'
-      uses: dtolnay/rust-toolchain@stable
+    # ---------- L1 (Rust): pin 1.100.1 (avoids floating-stable -D warnings drift) & OCR nightly ----------
+    - name: Setup pinned Rust toolchain (1.100.1, if host differs)
+      if: (inputs.stage == 'build' || steps.vcpkg-cache.outputs.cache-hit != 'true') && steps.probe.outputs.rust_ok != 'true'
+      uses: dtolnay/rust-toolchain@master
       with:
+        toolchain: ${{ steps.probe.outputs.pinned_rust_version }}
         targets: x86_64-pc-windows-msvc
         components: rustfmt, clippy
 
@@ -122,7 +123,7 @@ runs:
       run: |
         $ErrorActionPreference = 'Stop'
         rustc -vV
-        rustup toolchain install $env:OCR_TOOLCHAIN --profile minimal --component rustfmt,clippy --target x86_64-pc-windows-msvc
+        rustup toolchain install $env:OCR_TOOLCHAIN --profile minimal --target x86_64-pc-windows-msvc
         if ($LASTEXITCODE -ne 0) { throw "Failed to install OCR nightly toolchain $env:OCR_TOOLCHAIN" }
 
     - name: Build L2 vcpkg Static dependencies (on cache miss)
@@ -220,25 +221,26 @@ runs:
         Write-Host "[cache-audit] Validated Static Qt6_DIR: $qtDir"
         pwsh -NoProfile -File scripts/ci-windows-cache-helper.ps1 -Action report-dir-size -Path ".tools/qt/6.12.0/msvc2026_64_static" -Label "L3-static-qt"
 
-    # ---------- L4: OCR offline models & runtime archive (build stage only) ----------
-    - name: Compute L4 OCR assets cache key
+    # ---------- L4: OCR & WeChat QR offline models & runtime archive (build stage only) ----------
+    - name: Compute L4 OCR & QR assets cache key
       id: ocr-key
       if: inputs.stage == 'build'
       shell: pwsh
       env:
-        OCR_HASH: ${{ hashFiles('snow_shot/packaging/snow-shot-ocr-asset-manifest.json') }}
+        OCR_HASH: ${{ hashFiles('snow_shot/packaging/snow-shot-ocr-asset-manifest.json', 'cmake/FetchSnowShotQrModels.cmake') }}
       run: |
-        $key = "snow-shot-ocr-assets-x64-v1-$env:OCR_HASH"
+        $key = "snow-shot-model-assets-x64-v1-$env:OCR_HASH"
         "key=$key" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
-        Write-Host "[cache-audit] L4 OCR key: $key"
+        Write-Host "[cache-audit] L4 Model/OCR key: $key"
 
-    - name: Restore L4 OCR assets cache
+    - name: Restore L4 OCR & QR assets cache
       id: ocr-cache
       if: inputs.stage == 'build'
       uses: actions/cache/restore@v6
       with:
         path: |
           artifacts/ocr-models-*
+          artifacts/qr-models-wechat
           artifacts/snow-ocr-runtime-*.zip
           artifacts/snow-ocr-runtime-*.published.sha256
         key: ${{ steps.ocr-key.outputs.key }}

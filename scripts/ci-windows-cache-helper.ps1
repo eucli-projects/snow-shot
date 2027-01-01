@@ -43,8 +43,10 @@ switch ($Action) {
         if ($cmakeVer -match 'cmake version (\d+)\.(\d+)') {
             $cmakeOk = ([int]$Matches[1] -gt 4) -or ([int]$Matches[1] -eq 4 -and [int]$Matches[2] -ge 2)
         }
+        $pinnedRustVersion = '1.100.1'
         $rustcCmd = Get-Command rustc -ErrorAction SilentlyContinue
         $rustcVer = if ($rustcCmd) { (& $rustcCmd.Source --version) } else { '<missing>' }
+        $rustOk = $rustcVer -match "^rustc $([regex]::Escape($pinnedRustVersion))\b"
         . (Join-Path $PSScriptRoot 'snow-ocr-toolchain.ps1')
         $ocrToolchain = Get-SnowOcrToolchain
         $ninjaCmd = Get-Command ninja -ErrorAction SilentlyContinue
@@ -68,7 +70,7 @@ switch ($Action) {
         Write-Host "[cache-audit] Host CPU cores: $env:NUMBER_OF_PROCESSORS | Drives: $($drives -join ', ')"
         Write-Host "[cache-audit] MSVC toolset: $env:VCToolsVersion ($msvcBin)"
         Write-Host "[cache-audit] CMake: $cmakeVer (meets >=4.2: $cmakeOk) | Ninja: $ninjaVer"
-        Write-Host "[cache-audit] Rust: $rustcVer | OCR nightly pin: $ocrToolchain | libclang(x64): $(if ($libclangProbe) { $libclangProbe } else { '<missing>' })"
+        Write-Host "[cache-audit] Rust: $rustcVer (matches pin ${pinnedRustVersion}: $rustOk) | OCR nightly pin: $ocrToolchain | libclang(x64): $(if ($libclangProbe) { $libclangProbe } else { '<missing>' })"
 
         if ($libclangProbe -and $env:GITHUB_ENV) {
             "LIBCLANG_PATH=$libclangProbe" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
@@ -76,6 +78,8 @@ switch ($Action) {
 
         if ($env:GITHUB_OUTPUT) {
             "cmake_ok=$($cmakeOk.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+            "rust_ok=$($rustOk.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+            "pinned_rust_version=$pinnedRustVersion" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
             "msvc_version=$($env:VCToolsVersion)" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
             "ocr_toolchain=$ocrToolchain" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
         }

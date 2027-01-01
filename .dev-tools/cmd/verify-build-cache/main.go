@@ -155,6 +155,7 @@ func inspectSharedCacheAction(raw string) []toolutil.Finding {
 		{"scripts/qt-toolchain.json", "静态 Qt 版本哈希"},
 		{"scripts/static-qt-features.json", "静态 Qt 特性哈希"},
 		{"snow_shot/packaging/snow-shot-ocr-asset-manifest.json", "OCR 资产清单哈希"},
+		{"cmake/FetchSnowShotQrModels.cmake", "QR 模型清单哈希"},
 		{"**/Cargo.lock", "全仓 Cargo.lock 哈希"},
 	}
 	for _, req := range requiredInputs {
@@ -166,6 +167,15 @@ func inspectSharedCacheAction(raw string) []toolutil.Finding {
 				FixHint: "在对应缓存层的 hashFiles(...) 中补齐 " + req.token,
 			})
 		}
+	}
+
+	if strings.Contains(text, "dtolnay/rust-toolchain@stable") {
+		findings = append(findings, toolutil.Finding{
+			RuleID:  "CACHE-06",
+			File:    setupActionRel,
+			Message: "禁止在云端发布动作中使用浮动 dtolnay/rust-toolchain@stable（上游 -D warnings 会随新版 Rust 漂移并破坏增量缓存）",
+			FixHint: "改用固定版本的 Rust 工具链（并在宿主机已满足同版本时直接复用）",
+		})
 	}
 
 	for _, forbiddenPath := range []string{".tools/vcpkg/downloads", ".tools/vcpkg/buildtrees"} {

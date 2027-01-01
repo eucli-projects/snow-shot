@@ -59,18 +59,19 @@ jobs:
           $sw.Stop()
           Write-Host "[cache-audit] Release build & stage elapsed: $([math]::Round($sw.Elapsed.TotalSeconds, 1))s"
 
-      - name: Save L4 OCR assets cache (on miss)
+      - name: Save L4 OCR & QR assets cache (on miss)
         if: steps.setup.outputs.ocr-cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
           path: |
             artifacts/ocr-models-*
+            artifacts/qr-models-wechat
             artifacts/snow-ocr-runtime-*.zip
             artifacts/snow-ocr-runtime-*.published.sha256
           key: ${{ steps.setup.outputs.ocr-cache-key }}
 
-      - name: Save L5 Cargo registry & git cache (on miss)
-        if: steps.setup.outputs.cargo-cache-hit != 'true'
+      - name: Save L5 Cargo registry & git cache (on miss, preserve even on late failure)
+        if: (success() || failure()) && steps.setup.outputs.cargo-cache-hit != 'true' && steps.setup.outputs.cargo-cache-key != ''
         uses: actions/cache/save@v6
         with:
           path: |
