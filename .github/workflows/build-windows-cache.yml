@@ -22,28 +22,10 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  prepare-deps:
-    name: Prepare & Cache Heavy Deps (vcpkg + Static Qt)
-    runs-on: windows-2025-vs2026
-    timeout-minutes: 180
-
-    steps:
-      - name: Checkout repository with submodules
-        uses: actions/checkout@v7
-        with:
-          submodules: recursive
-
-      - name: Setup toolchain & L1-L3 caches (CMake, vcpkg Static, Static Qt 6.12)
-        uses: ./.github/actions/setup-snow-shot-windows
-        with:
-          stage: deps
-
   build-and-stage:
-    name: Build, Cache Incremental Tree & Stage Portable ZIP
-    needs: [prepare-deps]
-    if: ${{ !inputs.skip_build }}
+    name: Warm Caches, Build & Stage Portable ZIP
     runs-on: windows-2025-vs2026
-    timeout-minutes: 120
+    timeout-minutes: 240
 
     steps:
       - name: Checkout repository with submodules
@@ -52,20 +34,25 @@ jobs:
           submodules: recursive
 
       - name: Setup Node.js
+        if: ${{ !inputs.skip_build }}
         uses: actions/setup-node@v7
         with:
           node-version: '24'
 
-      - name: Setup toolchain & restore L1-L6 caches
+      - name: Run FastWindow manifest & script unit tests
+        if: ${{ !inputs.skip_build }}
+        run: |
+          node scripts/fw-version.mjs --check
+          node --test "scripts/tests/*.test.mjs"
+
+      - name: Setup toolchain & restore/build caches
         id: setup
         uses: ./.github/actions/setup-snow-shot-windows
         with:
-          stage: build
-
-      - name: Run FastWindow manifest & script unit tests
-        run: node --test "scripts/tests/*.test.mjs"
+          stage: ${{ inputs.skip_build && 'deps' || 'build' }}
 
       - name: Build & stage audited Snow Shot portable ZIP
+        if: ${{ !inputs.skip_build }}
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -76,7 +63,7 @@ jobs:
           Write-Host "[cache-audit] Full package-fw-app.ps1 elapsed: $([math]::Round($sw.Elapsed.TotalSeconds, 1))s"
 
       - name: Save L4 OCR assets cache (on miss)
-        if: steps.setup.outputs.ocr-cache-hit != 'true'
+        if: ${{ !inputs.skip_build && steps.setup.outputs.ocr-cache-hit != 'true' }}
         uses: actions/cache/save@v6
         with:
           path: |
@@ -86,7 +73,7 @@ jobs:
           key: ${{ steps.setup.outputs.ocr-cache-key }}
 
       - name: Save L5 Cargo registry & git cache (on miss)
-        if: steps.setup.outputs.cargo-cache-hit != 'true'
+        if: ${{ !inputs.skip_build && steps.setup.outputs.cargo-cache-hit != 'true' }}
         uses: actions/cache/save@v6
         with:
           path: |
@@ -96,20 +83,21 @@ jobs:
           key: ${{ steps.setup.outputs.cargo-cache-key }}
 
       - name: Prune incremental build tree & inspect cache size
-        if: steps.setup.outputs.build-cache-hit != 'true'
+        if: ${{ !inputs.skip_build && steps.setup.outputs.build-cache-hit != 'true' }}
         shell: pwsh
         run: |
           pwsh -NoProfile -File scripts/ci-windows-cache-helper.ps1 -Action prune-build-for-cache
           pwsh -NoProfile -File scripts/ci-windows-cache-helper.ps1 -Action report-dir-size -Path "build/snow-shot-msvc-release/cargo" -Label "L6-cargo-target"
 
       - name: Save L6 incremental build tree cache (on miss)
-        if: steps.setup.outputs.build-cache-hit != 'true'
+        if: ${{ !inputs.skip_build && steps.setup.outputs.build-cache-hit != 'true' }}
         uses: actions/cache/save@v6
         with:
           path: build/snow-shot-msvc-release
           key: ${{ steps.setup.outputs.build-cache-key }}
 
       - name: Upload raw Windows portable ZIP artifact
+        if: ${{ !inputs.skip_build }}
         uses: actions/upload-artifact@v7
         with:
           name: fw-app-raw

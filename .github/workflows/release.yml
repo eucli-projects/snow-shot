@@ -22,52 +22,28 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  prepare-deps:
-    name: Prepare & Cache Heavy Deps (vcpkg + Static Qt)
-    runs-on: windows-2025-vs2026
-    timeout-minutes: 180
-
-    steps:
-      - name: Checkout repository with submodules
-        uses: actions/checkout@v7
-        with:
-          submodules: recursive
-
-      - name: Setup toolchain & L1-L3 caches (CMake, vcpkg Static, Static Qt 6.12)
-        uses: ./.github/actions/setup-snow-shot-windows
-        with:
-          stage: deps
-
   build:
-    name: Precheck, Build & Package Windows App
-    needs: [prepare-deps]
+    name: Build & Package Windows App (Cached L1-L6)
     runs-on: windows-2025-vs2026
-    timeout-minutes: 120
+    timeout-minutes: 240
 
     steps:
       - name: Checkout repository with submodules
         uses: actions/checkout@v7
         with:
-          fetch-depth: 0
           submodules: recursive
-
-      - name: Setup Go (.dev-tools)
-        uses: actions/setup-go@v7
-        with:
-          go-version-file: .dev-tools/go.mod
 
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
           node-version: '24'
 
-      - name: Check FastWindow version and manifest consistency
-        run: go -C .dev-tools run ./cmd/run-actions --root .. version-check
+      - name: Check FastWindow version, manifest & packaging scripts
+        run: |
+          node scripts/fw-version.mjs --check
+          node --test "scripts/tests/*.test.mjs"
 
-      - name: Run pre-release unit tests (verify-unit)
-        run: go -C .dev-tools run ./cmd/run-actions --root .. verify-unit
-
-      - name: Setup toolchain & restore L1-L6 caches
+      - name: Setup toolchain & restore/build L1-L6 caches
         id: setup
         uses: ./.github/actions/setup-snow-shot-windows
         with:
@@ -103,10 +79,12 @@ jobs:
             ~/.cargo/git/db
           key: ${{ steps.setup.outputs.cargo-cache-key }}
 
-      - name: Prune incremental build tree before cache save
+      - name: Prune incremental build tree & inspect cache size
         if: steps.setup.outputs.build-cache-hit != 'true'
         shell: pwsh
-        run: pwsh -NoProfile -File scripts/ci-windows-cache-helper.ps1 -Action prune-build-for-cache
+        run: |
+          pwsh -NoProfile -File scripts/ci-windows-cache-helper.ps1 -Action prune-build-for-cache
+          pwsh -NoProfile -File scripts/ci-windows-cache-helper.ps1 -Action report-dir-size -Path "build/snow-shot-msvc-release/cargo" -Label "L6-cargo-target"
 
       - name: Save L6 incremental build tree cache (on miss)
         if: steps.setup.outputs.build-cache-hit != 'true'
