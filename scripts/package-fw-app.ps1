@@ -95,6 +95,32 @@ if ([string]::IsNullOrWhiteSpace($StageDir)) {
             }
             Save-SnowConfigureState -BuildDirectory $buildDirectory -Fingerprint $fingerprint
         }
+        # If an older build cache omitted required release PDBs, remove only the paired
+        # executable so MSBuild/Cargo relinks incrementally from cached objects instead of failing
+        # collect-snow-shot-symbols.ps1.
+        $requiredExePdbPairs = @(
+            @{
+                Exes = @((Join-Path $buildDirectory 'snow_shot\Release\snow_shot.exe'))
+                Pdb  = (Join-Path $buildDirectory 'snow_shot\Release\snow_shot.pdb')
+            },
+            @{
+                Exes = @(
+                    (Join-Path $buildDirectory 'snow_shot\Release\snow-shot-updater.exe'),
+                    (Join-Path $buildDirectory 'cargo\x86_64-pc-windows-msvc\release-size\snow-shot-updater.exe')
+                )
+                Pdb  = (Join-Path $buildDirectory 'cargo\x86_64-pc-windows-msvc\release-size\snow_shot_updater.pdb')
+            }
+        )
+        foreach ($pair in $requiredExePdbPairs) {
+            if (-not (Test-Path -LiteralPath $pair.Pdb -PathType Leaf)) {
+                foreach ($exePath in $pair.Exes) {
+                    if (Test-Path -LiteralPath $exePath -PathType Leaf) {
+                        Write-Host "[package-fw-app] Missing required PDB '$($pair.Pdb)' for cached executable; removing '$exePath' to trigger incremental relink."
+                        Remove-Item -LiteralPath $exePath -Force
+                    }
+                }
+            }
+        }
         # FastWindow ships snow_shot.exe only; building only snow_shot avoids compiling the unused
         # snow_shot_mini target (~32 min cold & ~40% of build-tree cache) while keeping upstream
         # package-snow-shot.ps1 untouched for full audited staging and verification.

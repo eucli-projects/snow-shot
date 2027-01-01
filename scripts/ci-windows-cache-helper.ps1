@@ -159,14 +159,34 @@ switch ($Action) {
         $mainExe = Join-Path $buildDir 'snow_shot\Release\snow_shot.exe'
         $hasExe = Test-Path -LiteralPath $mainExe -PathType Leaf
         if (Test-Path -LiteralPath $buildDir -PathType Container) {
-            # Drop non-incremental packaging temp stages & oversized linker PDBs while keeping vc*.pdb
-            # compiler databases intact so MSBuild incremental builds do not recompile .cpp sources.
+            # Drop non-incremental packaging temp stages & symbol ZIPs while keeping vc*.pdb
+            # (MSBuild incremental compile DBs) and snow_shot.pdb / snow_shot_updater.pdb
+            # (required by collect-snow-shot-symbols.ps1 on warm no-rebuild runs).
             Get-ChildItem -LiteralPath $buildDir -Directory -ErrorAction SilentlyContinue |
-                Where-Object { $_.Name -like 'ocr-runtime-prepare-*' -or $_.Name -eq 'symbols' -or $_.Name -eq '_CPack_Packages' } |
+                Where-Object {
+                    $_.Name -like 'ocr-runtime-prepare-*' -or
+                    $_.Name -eq 'symbols' -or
+                    $_.Name -like 'symbols-*' -or
+                    $_.Name -eq '_CPack_Packages'
+                } |
                 ForEach-Object { Remove-IfExists $_.FullName }
-            Get-ChildItem -LiteralPath $buildDir -Recurse -File -Include '*.pdb', '*.ipdb', '*.iobj' -ErrorAction SilentlyContinue |
-                Where-Object { $_.Name -notlike 'vc*.pdb' } |
+            Get-ChildItem -LiteralPath $buildDir -File -ErrorAction SilentlyContinue |
+                Where-Object { $_.Name -like '*-symbols-*.zip*' -or $_.Name -like 'snow-ocr-runtime-*.zip*' } |
                 Remove-Item -Force -ErrorAction SilentlyContinue
+            Get-ChildItem -LiteralPath $buildDir -Recurse -File -Include '*.pdb', '*.ipdb', '*.iobj' -ErrorAction SilentlyContinue |
+                Where-Object {
+                    $_.Name -notlike 'vc*.pdb' -and
+                    $_.Name -ine 'snow_shot.pdb' -and
+                    $_.Name -ine 'snow_shot_updater.pdb'
+                } |
+                Remove-Item -Force -ErrorAction SilentlyContinue
+
+            # Report top-10 largest top-level & cargo subdirectories for cache-size optimization.
+            $breakdown = @(Get-ChildItem -LiteralPath $buildDir -Directory -ErrorAction SilentlyContinue | ForEach-Object {
+                [pscustomobject]@{ Name = $_.Name; SizeMiB = (Get-DirectorySizeMiB $_.FullName) }
+            } | Sort-Object SizeMiB -Descending | Select-Object -First 10)
+            $summary = ($breakdown | ForEach-Object { "$($_.Name)=$($_.SizeMiB)MiB" }) -join ', '
+            Write-Host "[cache-audit] L6 top subdirs: $summary"
         }
         $sizeMiB = Get-DirectorySizeMiB $buildDir
         Write-Host "[cache-audit] Pruned build/snow-shot-msvc-release ready for cache save: $sizeMiB MiB (has_exe=$hasExe)"
