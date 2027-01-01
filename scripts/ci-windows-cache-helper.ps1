@@ -56,14 +56,23 @@ switch ($Action) {
             $(if ($env:VCINSTALLDIR) { Join-Path $env:VCINSTALLDIR 'Tools\Llvm\bin' }),
             $(if ($clangCmd) { Split-Path -Parent $clangCmd.Source }),
             'C:\Program Files\LLVM\bin'
-        ) | Where-Object { $_ -and (Test-Path -LiteralPath (Join-Path $_ 'libclang.dll') -PathType Leaf) } | Select-Object -First 1
+        ) | Where-Object {
+            if (-not $_) { return $false }
+            $dll = Join-Path $_ 'libclang.dll'
+            if (-not (Test-Path -LiteralPath $dll -PathType Leaf)) { return $false }
+            try { return (Get-SnowPeMachine -Path $dll) -eq 0x8664 } catch { return $false }
+        } | Select-Object -First 1
         $drives = Get-PSDrive -PSProvider FileSystem | Where-Object { $_.Name -in @('C', 'D') } |
             ForEach-Object { "$($_.Name): free=$([math]::Round($_.Free/1GB, 1))GB" }
 
         Write-Host "[cache-audit] Host CPU cores: $env:NUMBER_OF_PROCESSORS | Drives: $($drives -join ', ')"
         Write-Host "[cache-audit] MSVC toolset: $env:VCToolsVersion ($msvcBin)"
         Write-Host "[cache-audit] CMake: $cmakeVer (meets >=4.2: $cmakeOk) | Ninja: $ninjaVer"
-        Write-Host "[cache-audit] Rust: $rustcVer | OCR nightly pin: $ocrToolchain | libclang: $(if ($libclangProbe) { $libclangProbe } else { '<missing>' })"
+        Write-Host "[cache-audit] Rust: $rustcVer | OCR nightly pin: $ocrToolchain | libclang(x64): $(if ($libclangProbe) { $libclangProbe } else { '<missing>' })"
+
+        if ($libclangProbe -and $env:GITHUB_ENV) {
+            "LIBCLANG_PATH=$libclangProbe" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+        }
 
         if ($env:GITHUB_OUTPUT) {
             "cmake_ok=$($cmakeOk.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append

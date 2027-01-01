@@ -215,6 +215,7 @@ runs:
         $ErrorActionPreference = 'Stop'
         Write-Host "[cache-audit] L3 Static Qt 6.12.0: hit=$($env:HIT -eq 'true')"
         . .\scripts\snow-build-environment.ps1
+        Add-SnowMsvcToolsToPath -Architecture x64 | Out-Null
         $qtDir = Set-SnowQtEnvironment -Preset snow-shot-msvc-release
         Write-Host "[cache-audit] Validated Static Qt6_DIR: $qtDir"
         pwsh -NoProfile -File scripts/ci-windows-cache-helper.ps1 -Action report-dir-size -Path ".tools/qt/6.12.0/msvc2026_64_static" -Label "L3-static-qt"
