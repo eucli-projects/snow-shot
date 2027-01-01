@@ -26,7 +26,7 @@
    - 规范 6 篇上游大写技术文档命名，重构根 `README.md` 一跳直达总目录，并接入轻重分离的云端文档门禁 `.github/workflows/doc-check.yml` 与统一验证流 `.github/workflows/ci.yml`。
 3. **FastWindow 商店发布接入基建（暂不发版）**：
    - 新增 FastWindow 应用清单 `fw-app.json`、版本单一事实源 `release.json` 及版本一致性核验脚本 `scripts/fw-version.mjs`（校验 `release.json` 与 `CMakeLists.txt` 中 `SNOW_SHOT_VERSION` 严格一致）；
-   - 新增手动触发云端发布工作流 `.github/workflows/release.yml`，对接组织统一领域发布中枢 `eucli-projects/fast-window-release-workflows`（完整 Windows 重型预构建与打包流水线留待后续专项打通）。
+   - 新增手动触发云端发布工作流 `.github/workflows/release.yml` 与云端缓存预热工作流 `.github/workflows/build-windows-cache.yml`，共享复合动作 `.github/actions/setup-snow-shot-windows`（L1-L6 多层缓存互通并由 `verify-build-cache` 静态门禁守护），由 `scripts/package-fw-app.ps1` 装配确定性便携包并对接组织统一领域发布中枢 `eucli-projects/fast-window-release-workflows`。
 
 ## 保持上游原样的部分
 

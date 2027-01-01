@@ -1,0 +1,304 @@
+name: Setup Snow Shot Windows Build & Multi-Layer Cache
+description: Provision MSVC/CMake/Rust/vcpkg/Static-Qt/OCR/Cargo/Build caches shared across CI & Release workflows without job-name cache key pollution.
+
+inputs:
+  stage:
+    description: 'deps (L1 toolchain + L2 vcpkg static + L3 static Qt) or build (deps + L4 OCR + L5 Cargo registry + L6 incremental build tree)'
+    required: false
+    default: 'deps'
+
+outputs:
+  qt-cache-key:
+    description: 'Resolved static Qt cache key (used as base key for incremental build tree)'
+    value: ${{ steps.qt-key.outputs.key }}
+  vcpkg-cache-hit:
+    description: 'Whether L2 vcpkg static cache hit'
+    value: ${{ steps.vcpkg-cache.outputs.cache-hit }}
+  qt-cache-hit:
+    description: 'Whether L3 static Qt cache hit'
+    value: ${{ steps.qt-cache.outputs.cache-hit }}
+  ocr-cache-hit:
+    description: 'Whether L4 OCR asset cache hit'
+    value: ${{ steps.ocr-cache.outputs.cache-hit }}
+  cargo-cache-hit:
+    description: 'Whether L5 Cargo registry cache hit'
+    value: ${{ steps.cargo-cache.outputs.cache-hit }}
+  build-cache-hit:
+    description: 'Whether L6 incremental build tree cache exact-hit'
+    value: ${{ steps.build-cache.outputs.cache-hit }}
+  ocr-cache-key:
+    description: 'Resolved L4 OCR asset cache key'
+    value: ${{ steps.ocr-key.outputs.key }}
+  cargo-cache-key:
+    description: 'Resolved L5 Cargo registry cache key'
+    value: ${{ steps.cargo-key.outputs.key }}
+  build-cache-key:
+    description: 'Resolved L6 incremental build tree cache key'
+    value: ${{ steps.build-key.outputs.key }}
+
+runs:
+  using: composite
+  steps:
+    # ---------- L1: Host probe & toolchain (CMake >= 4.2, Rust stable + OCR nightly) ----------
+    - name: Probe Windows host toolchain & disk budget
+      id: probe
+      shell: pwsh
+      run: pwsh -NoProfile -File scripts/ci-windows-cache-helper.ps1 -Action probe-host
+
+    - name: Restore L1 CMake 4.2.3 cache (if host CMake < 4.2)
+      id: cmake-cache
+      if: steps.probe.outputs.cmake_ok != 'true'
+      uses: actions/cache/restore@v6
+      with:
+        path: C:/snow-ci-tools/cmake-4.2.3
+        key: snow-shot-cmake-4.2.3-win64-v1
+
+    - name: Install verified CMake 4.2.3 (if needed)
+      if: steps.probe.outputs.cmake_ok != 'true'
+      shell: pwsh
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $dest = 'C:\snow-ci-tools\cmake-4.2.3'
+        $cmakeExe = Join-Path $dest 'bin\cmake.exe'
+        if (-not (Test-Path -LiteralPath $cmakeExe -PathType Leaf)) {
+          $ver = '4.2.3'
+          $zipName = "cmake-$ver-windows-x86_64.zip"
+          $tmp = Join-Path $env:RUNNER_TEMP 'cmake-install'
+          New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+          $base = "https://github.com/Kitware/CMake/releases/download/v$ver"
+          Invoke-WebRequest -Uri "$base/$zipName" -OutFile (Join-Path $tmp $zipName)
+          Invoke-WebRequest -Uri "$base/cmake-$ver-SHA-256.txt" -OutFile (Join-Path $tmp 'sha256.txt')
+          $line = Get-Content (Join-Path $tmp 'sha256.txt') | Where-Object { $_ -match "\s+$([regex]::Escape($zipName))$" } | Select-Object -First 1
+          if (-not $line) { throw "Missing SHA-256 entry for $zipName" }
+          $expected = ($line -split '\s+')[0].ToLowerInvariant()
+          $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $tmp $zipName)).Hash.ToLowerInvariant()
+          if ($expected -ne $actual) { throw "SHA-256 mismatch for $zipName (expected=$expected actual=$actual)" }
+          Expand-Archive -LiteralPath (Join-Path $tmp $zipName) -DestinationPath $tmp -Force
+          New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dest) | Out-Null
+          Move-Item -LiteralPath (Join-Path $tmp "cmake-$ver-windows-x86_64") -Destination $dest
+          Remove-Item -LiteralPath $tmp -Recurse -Force
+        }
+        (Join-Path $dest 'bin') | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+        & $cmakeExe --version
+
+    - name: Save L1 CMake 4.2.3 cache
+      if: steps.probe.outputs.cmake_ok != 'true' && steps.cmake-cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v6
+      with:
+        path: C:/snow-ci-tools/cmake-4.2.3
+        key: snow-shot-cmake-4.2.3-win64-v1
+
+    - name: Setup Rust stable toolchain (>= 1.97.1)
+      uses: dtolnay/rust-toolchain@stable
+      with:
+        targets: x86_64-pc-windows-msvc
+        components: rustfmt, clippy
+
+    - name: Ensure pinned OCR nightly Rust toolchain
+      shell: pwsh
+      env:
+        OCR_TOOLCHAIN: ${{ steps.probe.outputs.ocr_toolchain }}
+      run: |
+        $ErrorActionPreference = 'Stop'
+        rustc -vV
+        rustup toolchain install $env:OCR_TOOLCHAIN --profile minimal --component rustfmt,clippy --target x86_64-pc-windows-msvc
+        if ($LASTEXITCODE -ne 0) { throw "Failed to install OCR nightly toolchain $env:OCR_TOOLCHAIN" }
+
+    # ---------- L2: vcpkg Static dependency prefix ----------
+    - name: Compute L2 vcpkg cache key
+      id: vcpkg-key
+      shell: pwsh
+      env:
+        VCPKG_HASH: ${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'cmake/vcpkg-overlay-ports/**', 'cmake/vcpkg-overlay-triplets/**', 'scripts/build-toolchain.json', 'scripts/bootstrap.ps1') }}
+      run: |
+        $key = "snow-shot-vcpkg-static-x64-v1-$env:VCPKG_HASH"
+        "key=$key" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+        Write-Host "[cache-audit] L2 vcpkg key: $key"
+
+    - name: Restore L2 vcpkg Static cache
+      id: vcpkg-cache
+      uses: actions/cache/restore@v6
+      with:
+        path: .tools/vcpkg
+        key: ${{ steps.vcpkg-key.outputs.key }}
+
+    - name: Build L2 vcpkg Static dependencies (on cache miss)
+      if: steps.vcpkg-cache.outputs.cache-hit != 'true'
+      shell: pwsh
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $sw = [Diagnostics.Stopwatch]::StartNew()
+        Write-Host "[cache-audit] L2 vcpkg MISS — bootstrapping static dependencies..."
+        pwsh -NoProfile -File scripts/bootstrap.ps1 -SkipQtValidation -VcpkgVariants Static -Architecture x64
+        if ($LASTEXITCODE -ne 0) { throw "bootstrap.ps1 failed ($LASTEXITCODE)" }
+        pwsh -NoProfile -File scripts/ci-windows-cache-helper.ps1 -Action prune-vcpkg-for-cache
+        $sw.Stop()
+        Write-Host "[cache-audit] L2 vcpkg built in $([math]::Round($sw.Elapsed.TotalSeconds, 1))s"
+
+    - name: Save L2 vcpkg Static cache immediately
+      if: steps.vcpkg-cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v6
+      with:
+        path: .tools/vcpkg
+        key: ${{ steps.vcpkg-key.outputs.key }}
+
+    - name: Report L2 vcpkg cache status
+      shell: pwsh
+      env:
+        HIT: ${{ steps.vcpkg-cache.outputs.cache-hit }}
+      run: |
+        Write-Host "[cache-audit] L2 vcpkg Static: hit=$($env:HIT -eq 'true')"
+        pwsh -NoProfile -File scripts/ci-windows-cache-helper.ps1 -Action report-dir-size -Path ".tools/vcpkg" -Label "L2-vcpkg"
+
+    # ---------- L3: Static Qt 6.12.0 LTS kit ----------
+    - name: Compute L3 Static Qt ABI & cache key
+      id: qt-key
+      shell: pwsh
+      env:
+        QT_FILES_HASH: ${{ hashFiles('scripts/qt-toolchain.json', 'scripts/static-qt-features.json', 'scripts/qtbase-*.patch', 'scripts/build-static-qt.ps1') }}
+      run: |
+        $ErrorActionPreference = 'Stop'
+        pwsh -NoProfile -File scripts/ci-windows-cache-helper.ps1 -Action compute-qt-abi-key
+        $lines = Get-Content -LiteralPath $env:GITHUB_OUTPUT
+        $abiLine = ($lines | Where-Object { $_ -like 'qt_abi_hash=*' } | Select-Object -Last 1)
+        $abi = $abiLine.Split('=', 2)[1]
+        $key = "snow-shot-qt-static-x64-v1-$env:QT_FILES_HASH-$abi"
+        "key=$key" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+        Write-Host "[cache-audit] L3 Static Qt key: $key"
+
+    - name: Restore L3 Static Qt 6.12.0 cache
+      id: qt-cache
+      uses: actions/cache/restore@v6
+      with:
+        path: .tools/qt/6.12.0/msvc2026_64_static
+        key: ${{ steps.qt-key.outputs.key }}
+
+    - name: Build L3 Static Qt 6.12.0 LTS (on cache miss)
+      if: steps.qt-cache.outputs.cache-hit != 'true'
+      shell: pwsh
+      run: |
+        $ErrorActionPreference = 'Stop'
+        $sw = [Diagnostics.Stopwatch]::StartNew()
+        $cores = [math]::Max(2, [int]$env:NUMBER_OF_PROCESSORS)
+        $prefix = Join-Path (Get-Location).Path '.tools\qt\6.12.0\msvc2026_64_static'
+        Write-Host "[cache-audit] L3 Static Qt MISS — building static Qt 6.12.0 with Parallelism=$cores..."
+        pwsh -NoProfile -File scripts/build-static-qt.ps1 `
+          -InstallPrefix $prefix `
+          -Architecture x64 `
+          -Configuration Release `
+          -Parallelism $cores
+        if ($LASTEXITCODE -ne 0) { throw "build-static-qt.ps1 failed ($LASTEXITCODE)" }
+        pwsh -NoProfile -File scripts/ci-windows-cache-helper.ps1 -Action prune-qt-temp
+        $sw.Stop()
+        Write-Host "[cache-audit] L3 Static Qt built in $([math]::Round($sw.Elapsed.TotalSeconds, 1))s"
+
+    - name: Save L3 Static Qt 6.12.0 cache immediately
+      if: steps.qt-cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v6
+      with:
+        path: .tools/qt/6.12.0/msvc2026_64_static
+        key: ${{ steps.qt-key.outputs.key }}
+
+    - name: Verify L3 Static Qt kit & report status
+      shell: pwsh
+      env:
+        HIT: ${{ steps.qt-cache.outputs.cache-hit }}
+      run: |
+        $ErrorActionPreference = 'Stop'
+        Write-Host "[cache-audit] L3 Static Qt 6.12.0: hit=$($env:HIT -eq 'true')"
+        . .\scripts\snow-build-environment.ps1
+        $qtDir = Set-SnowQtEnvironment -Preset snow-shot-msvc-release
+        Write-Host "[cache-audit] Validated Static Qt6_DIR: $qtDir"
+        pwsh -NoProfile -File scripts/ci-windows-cache-helper.ps1 -Action report-dir-size -Path ".tools/qt/6.12.0/msvc2026_64_static" -Label "L3-static-qt"
+
+    # ---------- L4: OCR offline models & runtime archive (build stage only) ----------
+    - name: Compute L4 OCR assets cache key
+      id: ocr-key
+      if: inputs.stage == 'build'
+      shell: pwsh
+      env:
+        OCR_HASH: ${{ hashFiles('snow_shot/packaging/snow-shot-ocr-asset-manifest.json') }}
+      run: |
+        $key = "snow-shot-ocr-assets-x64-v1-$env:OCR_HASH"
+        "key=$key" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+        Write-Host "[cache-audit] L4 OCR key: $key"
+
+    - name: Restore L4 OCR assets cache
+      id: ocr-cache
+      if: inputs.stage == 'build'
+      uses: actions/cache/restore@v6
+      with:
+        path: |
+          artifacts/ocr-models-*
+          artifacts/snow-ocr-runtime-*.zip
+          artifacts/snow-ocr-runtime-*.published.sha256
+        key: ${{ steps.ocr-key.outputs.key }}
+
+    # ---------- L5: Cargo registry & git cache (build stage only) ----------
+    - name: Compute L5 Cargo registry cache key
+      id: cargo-key
+      if: inputs.stage == 'build'
+      shell: pwsh
+      env:
+        CARGO_LOCKS_HASH: ${{ hashFiles('**/Cargo.lock') }}
+      run: |
+        $key = "snow-shot-cargo-reg-win64-v1-$env:CARGO_LOCKS_HASH"
+        "key=$key" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+        Write-Host "[cache-audit] L5 Cargo registry key: $key"
+
+    - name: Restore L5 Cargo registry & git cache
+      id: cargo-cache
+      if: inputs.stage == 'build'
+      uses: actions/cache/restore@v6
+      with:
+        path: |
+          ~/.cargo/registry/index
+          ~/.cargo/registry/cache
+          ~/.cargo/git/db
+        key: ${{ steps.cargo-key.outputs.key }}
+        restore-keys: |
+          snow-shot-cargo-reg-win64-v1-
+
+    # ---------- L6: Incremental C++/Qt/Rust build tree (build stage only) ----------
+    - name: Compute L6 incremental build tree cache key
+      id: build-key
+      if: inputs.stage == 'build'
+      shell: pwsh
+      env:
+        QT_KEY: ${{ steps.qt-key.outputs.key }}
+        SRC_HASH: ${{ hashFiles('CMakeLists.txt', 'CMakePresets.json', 'cmake/**', 'snow_shot/**', 'snow_image/**', 'snow_memory/**', 'ant_design_qt/**', 'snow-crates/**', 'snow_rust_ffi/**', 'snow-draw-engine/**', 'snow_draw_qt/**') }}
+      run: |
+        $prefix = "snow-shot-build-x64-v1-$($env:QT_KEY.Substring($env:QT_KEY.Length - 24))"
+        $key = "$prefix-$env:SRC_HASH"
+        "key=$key" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+        "prefix=$prefix" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+        Write-Host "[cache-audit] L6 Build tree key: $key (restore prefix: $prefix-)"
+
+    - name: Restore L6 incremental build tree cache
+      id: build-cache
+      if: inputs.stage == 'build'
+      uses: actions/cache/restore@v6
+      with:
+        path: build/snow-shot-msvc-release
+        key: ${{ steps.build-key.outputs.key }}
+        restore-keys: |
+          ${{ steps.build-key.outputs.prefix }}-
+          snow-shot-build-x64-v1-
+
+    - name: Print build-stage cache restore summary
+      if: inputs.stage == 'build'
+      shell: pwsh
+      env:
+        L2_HIT: ${{ steps.vcpkg-cache.outputs.cache-hit }}
+        L3_HIT: ${{ steps.qt-cache.outputs.cache-hit }}
+        L4_HIT: ${{ steps.ocr-cache.outputs.cache-hit }}
+        L5_HIT: ${{ steps.cargo-cache.outputs.cache-hit }}
+        L6_HIT: ${{ steps.build-cache.outputs.cache-hit }}
+        L6_MATCHED: ${{ steps.build-cache.outputs.cache-matched-key }}
+      run: |
+        Write-Host "[cache-audit] === Build-Stage Cache Restore Summary ==="
+        Write-Host "[cache-audit] L2 vcpkg Static : hit=$($env:L2_HIT -eq 'true')"
+        Write-Host "[cache-audit] L3 Static Qt    : hit=$($env:L3_HIT -eq 'true')"
+        Write-Host "[cache-audit] L4 OCR Assets   : hit=$($env:L4_HIT -eq 'true')"
+        Write-Host "[cache-audit] L5 Cargo Reg    : hit=$($env:L5_HIT -eq 'true')"
+        Write-Host "[cache-audit] L6 Build Tree   : exact-hit=$($env:L6_HIT -eq 'true') matchedKey=$($env:L6_MATCHED)"

@@ -1,0 +1,127 @@
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory = $true)]
+    [ValidateSet(
+        'probe-host',
+        'compute-qt-abi-key',
+        'prune-vcpkg-for-cache',
+        'prune-qt-temp',
+        'prune-build-for-cache',
+        'report-dir-size'
+    )]
+    [string]$Action,
+    [string]$Path = '',
+    [string]$Label = ''
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+
+$repoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
+
+function Get-DirectorySizeMiB([string]$TargetPath) {
+    if (-not (Test-Path -LiteralPath $TargetPath)) { return 0.0 }
+    $sum = (Get-ChildItem -LiteralPath $TargetPath -Recurse -File -Force -ErrorAction SilentlyContinue |
+        Measure-Object -Property Length -Sum).Sum
+    if ($null -eq $sum) { return 0.0 }
+    return [math]::Round(($sum / 1MB), 1)
+}
+
+function Remove-IfExists([string]$TargetPath) {
+    if (Test-Path -LiteralPath $TargetPath) {
+        Remove-Item -LiteralPath $TargetPath -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
+switch ($Action) {
+    'probe-host' {
+        . (Join-Path $PSScriptRoot 'snow-build-environment.ps1')
+        $msvcBin = Add-SnowMsvcToolsToPath -Architecture x64
+        $cmakeCmd = Get-Command cmake -ErrorAction SilentlyContinue
+        $cmakeVer = if ($cmakeCmd) { (& $cmakeCmd.Source --version | Select-Object -First 1) } else { '<missing>' }
+        $cmakeOk = $false
+        if ($cmakeVer -match 'cmake version (\d+)\.(\d+)') {
+            $cmakeOk = ([int]$Matches[1] -gt 4) -or ([int]$Matches[1] -eq 4 -and [int]$Matches[2] -ge 2)
+        }
+        $rustcCmd = Get-Command rustc -ErrorAction SilentlyContinue
+        $rustcVer = if ($rustcCmd) { (& $rustcCmd.Source --version) } else { '<missing>' }
+        . (Join-Path $PSScriptRoot 'snow-ocr-toolchain.ps1')
+        $ocrToolchain = Get-SnowOcrToolchain
+        $drives = Get-PSDrive -PSProvider FileSystem | Where-Object { $_.Name -in @('C', 'D') } |
+            ForEach-Object { "$($_.Name): free=$([math]::Round($_.Free/1GB, 1))GB" }
+
+        Write-Host "[cache-audit] Host CPU cores: $env:NUMBER_OF_PROCESSORS | Drives: $($drives -join ', ')"
+        Write-Host "[cache-audit] MSVC toolset: $env:VCToolsVersion ($msvcBin)"
+        Write-Host "[cache-audit] CMake: $cmakeVer (meets >=4.2: $cmakeOk)"
+        Write-Host "[cache-audit] Rust: $rustcVer | OCR nightly pin: $ocrToolchain"
+
+        if ($env:GITHUB_OUTPUT) {
+            "cmake_ok=$($cmakeOk.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+            "msvc_version=$($env:VCToolsVersion)" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+            "ocr_toolchain=$ocrToolchain" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+        }
+    }
+
+    'compute-qt-abi-key' {
+        $prefix = Join-Path $repoRoot '.tools\vcpkg\installed\static\x64-windows-static'
+        $abiFiles = @(
+            (Join-Path $prefix 'share\zlib\vcpkg_abi_info.txt'),
+            (Join-Path $prefix 'share\libpng\vcpkg_abi_info.txt')
+        )
+        foreach ($f in $abiFiles) {
+            if (-not (Test-Path -LiteralPath $f -PathType Leaf)) {
+                throw "Missing vcpkg ABI info required for static Qt cache key: $f"
+            }
+        }
+        $parts = foreach ($f in $abiFiles) {
+            "$(Split-Path -Leaf (Split-Path -Parent $f)):$((Get-FileHash -Algorithm SHA256 -LiteralPath $f).Hash.ToLowerInvariant())"
+        }
+        $raw = [Text.Encoding]::UTF8.GetBytes(($parts -join '|'))
+        $abiHash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($raw)).ToLowerInvariant().Substring(0, 16)
+        Write-Host "[cache-audit] Static Qt dependency ABI hash (zlib+libpng): $abiHash"
+        if ($env:GITHUB_OUTPUT) {
+            "qt_abi_hash=$abiHash" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+        }
+    }
+
+    'prune-vcpkg-for-cache' {
+        $vcpkgRoot = Join-Path $repoRoot '.tools\vcpkg'
+        foreach ($junk in @('downloads', 'buildtrees', 'packages')) {
+            Remove-IfExists (Join-Path $vcpkgRoot $junk)
+        }
+        $sizeMiB = Get-DirectorySizeMiB $vcpkgRoot
+        Write-Host "[cache-audit] Pruned .tools/vcpkg ready for cache save: $sizeMiB MiB"
+    }
+
+    'prune-qt-temp' {
+        if (-not [string]::IsNullOrWhiteSpace($env:RUNNER_TEMP)) {
+            Get-ChildItem -LiteralPath $env:RUNNER_TEMP -Directory -ErrorAction SilentlyContinue |
+                Where-Object { $_.Name -like 'snow-qt-*' -or $_.Name -like 'qt-build-*' } |
+                ForEach-Object { Remove-IfExists $_.FullName }
+        }
+        $qtPrefix = Join-Path $repoRoot '.tools\qt\6.12.0\msvc2026_64_static'
+        $sizeMiB = Get-DirectorySizeMiB $qtPrefix
+        Write-Host "[cache-audit] Pruned Qt temp build dirs; static Qt kit size: $sizeMiB MiB"
+    }
+
+    'prune-build-for-cache' {
+        $buildDir = Join-Path $repoRoot 'build\snow-shot-msvc-release'
+        if (Test-Path -LiteralPath $buildDir -PathType Container) {
+            # Drop non-incremental packaging temp stages & oversized debug PDBs to keep cache lean.
+            Get-ChildItem -LiteralPath $buildDir -Directory -ErrorAction SilentlyContinue |
+                Where-Object { $_.Name -like 'ocr-runtime-prepare-*' -or $_.Name -eq 'symbols' -or $_.Name -eq '_CPack_Packages' } |
+                ForEach-Object { Remove-IfExists $_.FullName }
+            Get-ChildItem -LiteralPath $buildDir -Recurse -File -Include '*.pdb', '*.ipdb', '*.iobj' -ErrorAction SilentlyContinue |
+                Remove-Item -Force -ErrorAction SilentlyContinue
+        }
+        $sizeMiB = Get-DirectorySizeMiB $buildDir
+        Write-Host "[cache-audit] Pruned build/snow-shot-msvc-release ready for cache save: $sizeMiB MiB"
+    }
+
+    'report-dir-size' {
+        $target = if ([IO.Path]::IsPathRooted($Path)) { $Path } else { Join-Path $repoRoot $Path }
+        $sizeMiB = Get-DirectorySizeMiB $target
+        $tag = if ($Label) { $Label } else { $Path }
+        Write-Host "[cache-audit] Size($tag): $sizeMiB MiB"
+    }
+}

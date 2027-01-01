@@ -22,15 +22,34 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  build:
-    name: Precheck & Package Windows App
-    runs-on: windows-latest
+  prepare-deps:
+    name: Prepare & Cache Heavy Deps (vcpkg + Static Qt)
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 180
 
     steps:
-      - name: Checkout repository
+      - name: Checkout repository with submodules
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Setup toolchain & L1-L3 caches (CMake, vcpkg Static, Static Qt 6.12)
+        uses: ./.github/actions/setup-snow-shot-windows
+        with:
+          stage: deps
+
+  build:
+    name: Precheck, Build & Package Windows App
+    needs: [prepare-deps]
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 120
+
+    steps:
+      - name: Checkout repository with submodules
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          submodules: recursive
 
       - name: Setup Go (.dev-tools)
         uses: actions/setup-go@v7
@@ -45,14 +64,56 @@ jobs:
       - name: Check FastWindow version and manifest consistency
         run: go -C .dev-tools run ./cmd/run-actions --root .. version-check
 
-      - name: Run unit tests (verify-unit)
+      - name: Run pre-release unit tests (verify-unit)
         run: go -C .dev-tools run ./cmd/run-actions --root .. verify-unit
 
-      - name: Build & stage raw Windows portable ZIP
+      - name: Setup toolchain & restore L1-L6 caches
+        id: setup
+        uses: ./.github/actions/setup-snow-shot-windows
+        with:
+          stage: build
+
+      - name: Build & stage audited raw Windows portable ZIP
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          throw 'Cloud Windows native build/packaging (static Qt 6.12 + vcpkg prebuilt cache + raw portable ZIP staging) is not wired yet. Refusing to upload an unbuilt placeholder package.'
+          $sw = [Diagnostics.Stopwatch]::StartNew()
+          pwsh -NoProfile -File scripts/package-fw-app.ps1 -OutDir release-raw-artifact
+          if ($LASTEXITCODE -ne 0) { throw "package-fw-app.ps1 failed ($LASTEXITCODE)" }
+          $sw.Stop()
+          Write-Host "[cache-audit] Release build & stage elapsed: $([math]::Round($sw.Elapsed.TotalSeconds, 1))s"
+
+      - name: Save L4 OCR assets cache (on miss)
+        if: steps.setup.outputs.ocr-cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            artifacts/ocr-models-*
+            artifacts/snow-ocr-runtime-*.zip
+            artifacts/snow-ocr-runtime-*.published.sha256
+          key: ${{ steps.setup.outputs.ocr-cache-key }}
+
+      - name: Save L5 Cargo registry & git cache (on miss)
+        if: steps.setup.outputs.cargo-cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: ${{ steps.setup.outputs.cargo-cache-key }}
+
+      - name: Prune incremental build tree before cache save
+        if: steps.setup.outputs.build-cache-hit != 'true'
+        shell: pwsh
+        run: pwsh -NoProfile -File scripts/ci-windows-cache-helper.ps1 -Action prune-build-for-cache
+
+      - name: Save L6 incremental build tree cache (on miss)
+        if: steps.setup.outputs.build-cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: build/snow-shot-msvc-release
+          key: ${{ steps.setup.outputs.build-cache-key }}
 
       - name: Upload raw Windows app ZIP artifact
         uses: actions/upload-artifact@v7
@@ -64,7 +125,7 @@ jobs:
 
   publish:
     name: Pack Store ZIP, Verify & Publish
-    needs: build
+    needs: [build]
     permissions:
       contents: write
     uses: eucli-projects/fast-window-release-workflows/.github/workflows/release-fw-app.yml@main
