@@ -43,7 +43,9 @@ switch ($Action) {
         if ($cmakeVer -match 'cmake version (\d+)\.(\d+)') {
             $cmakeOk = ([int]$Matches[1] -gt 4) -or ([int]$Matches[1] -eq 4 -and [int]$Matches[2] -ge 2)
         }
-        $pinnedRustVersion = '1.100.1'
+        # Pin to 1.98.1 (>= build-toolchain.json rustMinimum 1.97.1, before Rust 1.99
+        # deprecated Atomic::fetch_update which breaks upstream -Dwarnings builds).
+        $pinnedRustVersion = '1.98.1'
         $rustcCmd = Get-Command rustc -ErrorAction SilentlyContinue
         $rustcVer = if ($rustcCmd) { (& $rustcCmd.Source --version) } else { '<missing>' }
         $rustOk = $rustcVer -match "^rustc $([regex]::Escape($pinnedRustVersion))\b"
