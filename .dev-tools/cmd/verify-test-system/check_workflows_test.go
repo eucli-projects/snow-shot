@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -445,7 +446,7 @@ func TestActionManifestRejectsUnquotedIgnoreGlob(t *testing.T) {
 	}
 	assertHitsRule(t, root, "ACT-01")
 
-	goodManifest := strings.ReplaceAll(badManifest, "--ignore licenses/**", `--ignore "licenses/**"`)
+	goodManifest := strings.ReplaceAll(badManifest, "--ignore licenses/**", `--ignore \"licenses/**\"`)
 	if err := os.WriteFile(filepath.Join(root, "eucli-run.json"), []byte(goodManifest), 0o644); err != nil {
 		t.Fatal(err)
 	}
