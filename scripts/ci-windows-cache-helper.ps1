@@ -123,27 +123,32 @@ switch ($Action) {
         $msvcBin = Add-SnowMsvcToolsToPath -Architecture x64
         $dumpbin = Join-Path $msvcBin 'dumpbin.exe'
         $libDir = Join-Path $repoRoot '.tools\vcpkg\installed\static\x64-windows-static\lib'
-        $samples = @('zlib.lib', 'minizip-ng.lib', 'avcodec.lib')
+        if (-not (Test-Path -LiteralPath $libDir -PathType Container)) {
+            throw "Expected static vcpkg lib directory missing for no-LTCG check: $libDir"
+        }
+        $candidates = @(Get-ChildItem -LiteralPath $libDir -Filter '*.lib' -File |
+            Where-Object { $_.Name -match '^(?:zlib|minizip|avcodec|swresample|libpng|x264)' } |
+            Sort-Object Name)
+        if ($candidates.Count -eq 0) {
+            throw "No matching static vcpkg .lib files found under $libDir for no-LTCG check."
+        }
         $offenders = [Collections.Generic.List[string]]::new()
-        foreach ($name in $samples) {
-            $libPath = Join-Path $libDir $name
-            if (-not (Test-Path -LiteralPath $libPath -PathType Leaf)) {
-                throw "Expected static vcpkg library missing for no-LTCG check: $libPath"
-            }
-            $out = (& $dumpbin /nologo /headers $libPath 2>&1 | Out-String)
+        foreach ($lib in $candidates) {
+            $out = (& $dumpbin /nologo /headers $lib.FullName 2>&1 | Out-String)
             if ($LASTEXITCODE -ne 0) {
-                throw "dumpbin /headers failed for $libPath ($LASTEXITCODE)"
+                throw "dumpbin /headers failed for $($lib.FullName) ($LASTEXITCODE)"
             }
             # MSVC /GL writes an anonymous object header with the LTCG CLSID
             # {0CB3FE38-D9A5-4DAB-AC9B-D6B6222653C2} (distinct from /bigobj CLSID).
             if ($out -match '0CB3FE38-D9A5-4DAB-AC9B-D6B6222653C2') {
-                $offenders.Add($name)
+                $offenders.Add($lib.Name)
             }
         }
         if ($offenders.Count -gt 0) {
             throw "Fast no-LTCG build detected /GL bitcode inside static vcpkg libraries: $($offenders -join ', ')"
         }
-        Write-Host "[cache-audit] Verified zero /GL LTCG bitcode in vcpkg static libraries ($($samples -join ', '))."
+        $checkedNames = @($candidates | ForEach-Object { $_.Name })
+        Write-Host "[cache-audit] Verified zero /GL LTCG bitcode in $($candidates.Count) vcpkg static libraries ($($checkedNames -join ', '))."
     }
 
     'prefetch-cargo-workspaces' {
