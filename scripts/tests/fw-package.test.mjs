@@ -186,3 +186,216 @@ test('fast no-LTCG overlay triplet avoids vcpkg env-stripping and /GL bitcode', 
     'prune-build-for-cache must preserve cargo/**/*.pdb so Cargo does not falsely recompile snow-ocr-process on warm runs',
   );
 });
+
+const RESERVED_PACKAGE_DIRS = new Set(['data', 'webview2', 'package']);
+const SAFE_ID_RE = /^[A-Za-z0-9_-]+$/;
+const SAFE_COMMAND_RE = /^[A-Za-z0-9_.-]+$/;
+const EXPECTED_BUILD_TARGETS = [
+  'bin/snow_shot.exe',
+  'bin/snow-shot-mcp.exe',
+  'bin/crashpad_handler.exe',
+  'bin/snow-shot-updater.exe',
+  'bin/__data_directory',
+  'bin/assets',
+  'bin/audios',
+  'share/snow-shot/licenses',
+  'snow-shot-installation.json',
+];
+
+function assertSafeRelPath(raw, field) {
+  assert.equal(typeof raw, 'string', `${field} must be a string`);
+  const rel = raw.trim().replaceAll('\\', '/');
+  assert.ok(rel.length > 0, `${field} must not be empty`);
+  assert.equal(path.isAbsolute(rel), false, `${field} must be relative: ${rel}`);
+  const parts = rel.split('/');
+  assert.equal(
+    parts.some((p) => !p || p === '.' || p === '..'),
+    false,
+    `${field} contains unsafe path segment: ${rel}`,
+  );
+  return rel;
+}
+
+function validateFwAppCommands(commands) {
+  assert.ok(Array.isArray(commands), 'fw-app.json commands must be an array');
+  const seen = new Set();
+  for (let i = 0; i < commands.length; i += 1) {
+    const cmd = commands[i];
+    assert.ok(cmd && typeof cmd === 'object' && !Array.isArray(cmd), `commands[${i}] must be an object`);
+    assert.deepEqual(Object.keys(cmd).sort(), ['id', 'title'], `commands[${i}] must only declare id and title`);
+    assert.match(String(cmd.id ?? ''), SAFE_ID_RE, `commands[${i}].id must be a safe identifier`);
+    assert.equal(seen.has(cmd.id), false, `commands[${i}].id is duplicated: ${cmd.id}`);
+    seen.add(cmd.id);
+    const title = typeof cmd.title === 'string' ? cmd.title.trim() : '';
+    assert.ok(title.length > 0 && [...title].length <= 80, `commands[${i}].title must be 1..80 chars`);
+  }
+}
+
+function validateFwBuildRecipe(buildConfig, manifest) {
+  assert.ok(buildConfig && typeof buildConfig === 'object' && !Array.isArray(buildConfig));
+  assert.deepEqual(Object.keys(buildConfig), ['profiles'], 'fw-app.build.json top-level must only contain profiles');
+  const { profiles } = buildConfig;
+  assert.ok(profiles && typeof profiles === 'object' && !Array.isArray(profiles));
+  assert.deepEqual(Object.keys(profiles).sort(), ['dev', 'release'], 'profiles must declare exactly release and dev');
+
+  const winExe = manifest.package.windowsExecutable;
+  for (const profileId of ['release', 'dev']) {
+    const profile = profiles[profileId];
+    assert.deepEqual(
+      Object.keys(profile).sort(),
+      ['build', 'files', 'stageDir'],
+      `profiles.${profileId} must only contain build, stageDir, files`,
+    );
+    assert.deepEqual(
+      Object.keys(profile.build).sort(),
+      ['args', 'command'],
+      `profiles.${profileId}.build must only contain command and args`,
+    );
+    assert.match(profile.build.command, SAFE_COMMAND_RE, `profiles.${profileId}.build.command must be a bare executable name`);
+    assert.ok(
+      Array.isArray(profile.build.args) && profile.build.args.length > 0,
+      `profiles.${profileId}.build.args must be a non-empty array`,
+    );
+    for (const arg of profile.build.args) {
+      assert.equal(typeof arg, 'string');
+      assert.ok(arg.trim().length > 0 && arg.trim().length <= 240);
+    }
+
+    const stageDir = assertSafeRelPath(profile.stageDir, `profiles.${profileId}.stageDir`);
+    const stageLeaf = stageDir.split('/').at(-1).toLowerCase();
+    assert.equal(RESERVED_PACKAGE_DIRS.has(stageLeaf), false, `stageDir must not end in reserved name: ${stageDir}`);
+
+    const mirrorFlagIdx = profile.build.args.indexOf('-MirrorStageDir');
+    assert.ok(
+      mirrorFlagIdx >= 0 && mirrorFlagIdx + 1 < profile.build.args.length,
+      `profiles.${profileId}.build.args must pass -MirrorStageDir <dir>`,
+    );
+    const mirrorRoot = assertSafeRelPath(
+      profile.build.args[mirrorFlagIdx + 1],
+      `profiles.${profileId}.build.args[-MirrorStageDir]`,
+    );
+
+    assert.ok(Array.isArray(profile.files) && profile.files.length > 0, `profiles.${profileId}.files must be non-empty`);
+    const seenTo = new Set();
+    for (let i = 0; i < profile.files.length; i += 1) {
+      const entry = profile.files[i];
+      assert.deepEqual(Object.keys(entry).sort(), ['from', 'to']);
+      const from = assertSafeRelPath(entry.from, `profiles.${profileId}.files[${i}].from`);
+      const to = assertSafeRelPath(entry.to, `profiles.${profileId}.files[${i}].to`);
+      assert.equal(from, `${mirrorRoot}/${to}`, `profiles.${profileId}.files[${i}].from must mirror ${mirrorRoot}/${to}`);
+      assert.notEqual(to.toLowerCase(), 'fw-app.json', 'files must not overwrite fw-app.json');
+      const topDir = to.split('/')[0].toLowerCase();
+      assert.equal(RESERVED_PACKAGE_DIRS.has(topDir), false, `files.to must not target reserved top-level dir: ${to}`);
+      assert.equal(seenTo.has(to.toLowerCase()), false, `duplicate files.to target: ${to}`);
+      seenTo.add(to.toLowerCase());
+    }
+    assert.ok(seenTo.has(winExe.toLowerCase()), `profiles.${profileId}.files must include windowsExecutable ${winExe}`);
+    assert.deepEqual(
+      [...seenTo].sort(),
+      EXPECTED_BUILD_TARGETS.map((target) => target.toLowerCase()).sort(),
+      `profiles.${profileId}.files must exactly match the audited portable stage layout`,
+    );
+  }
+}
+
+test('fw-app.build.json and fw-app.json commands satisfy FastWindow v5 schema', () => {
+  const manifest = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'fw-app.json'), 'utf8'));
+  const buildConfig = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'fw-app.build.json'), 'utf8'));
+
+  validateFwAppCommands(manifest.commands ?? []);
+  assert.deepEqual(
+    (manifest.commands ?? []).map((c) => c.id),
+    ['open-main', 'open-settings'],
+    'fw-app.json must declare open-main and open-settings host commands',
+  );
+  validateFwBuildRecipe(buildConfig, manifest);
+
+  // Negative checks ensure schema validator rejects malformed recipes and command declarations.
+  assert.throws(() => validateFwAppCommands([{ id: 'bad id!', title: 'Invalid' }]));
+  assert.throws(() => validateFwAppCommands([{ id: 'dup', title: 'A' }, { id: 'dup', title: 'B' }]));
+  assert.throws(() => validateFwBuildRecipe({ ...buildConfig, extra: true }, manifest));
+  const badCmd = structuredClone(buildConfig);
+  badCmd.profiles.release.build.command = 'pwsh -c evil';
+  assert.throws(() => validateFwBuildRecipe(badCmd, manifest));
+  const badReserved = structuredClone(buildConfig);
+  badReserved.profiles.release.files.push({ from: 'artifacts/x', to: 'data/leak' });
+  assert.throws(() => validateFwBuildRecipe(badReserved, manifest));
+});
+
+test('package-fw-app.ps1 -MirrorStageDir resets and mirrors all fw-app.build.json portable entries', { skip: !hasPwsh() }, () => {
+  const { base, stage, out } = createMockPortableStage();
+  const mirror = path.join(base, 'mirror');
+  try {
+    fs.writeFileSync(path.join(stage, 'bin', 'snow-shot-mcp.exe'), 'MOCK-MCP', 'utf8');
+    fs.writeFileSync(path.join(stage, 'bin', 'crashpad_handler.exe'), 'MOCK-CRASHPAD', 'utf8');
+    fs.writeFileSync(path.join(stage, 'bin', 'snow-shot-updater.exe'), 'MOCK-UPDATER', 'utf8');
+    fs.mkdirSync(path.join(stage, 'bin', 'assets', 'ocr', 'runtimes', '1.0', 'windows-x64'), { recursive: true });
+    fs.writeFileSync(path.join(stage, 'bin', 'assets', 'ocr', 'asset-manifest.json'), '{}', 'utf8');
+    fs.writeFileSync(
+      path.join(stage, 'bin', 'assets', 'ocr', 'runtimes', '1.0', 'windows-x64', '.complete.json'),
+      '{"schema":1}',
+      'utf8',
+    );
+    fs.mkdirSync(path.join(stage, 'bin', 'audios'), { recursive: true });
+    fs.writeFileSync(path.join(stage, 'bin', 'audios', 'camera_shutter.mp3'), 'MOCK-AUDIO', 'utf8');
+    fs.writeFileSync(path.join(stage, 'snow-shot-installation.json'), '{"variant":"portable"}', 'utf8');
+
+    fs.mkdirSync(mirror, { recursive: true });
+    fs.writeFileSync(path.join(mirror, 'stale-leftover.txt'), 'must-be-removed', 'utf8');
+
+    execFileSync(
+      'pwsh',
+      ['-NoProfile', '-File', PACKAGER, '-StageDir', stage, '-OutDir', out, '-MirrorStageDir', mirror],
+      { cwd: REPO_ROOT, encoding: 'utf8' },
+    );
+
+    assert.equal(fs.existsSync(path.join(mirror, 'stale-leftover.txt')), false, 'mirror must reset stale files');
+    const buildConfig = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'fw-app.build.json'), 'utf8'));
+    const releaseMirrorPrefix = 'artifacts/fw-portable-stage/';
+    for (const entry of buildConfig.profiles.release.files) {
+      assert.ok(entry.from.startsWith(releaseMirrorPrefix), `unexpected from prefix: ${entry.from}`);
+      const rel = entry.from.slice(releaseMirrorPrefix.length);
+      assert.equal(
+        fs.existsSync(path.join(mirror, ...rel.split('/'))),
+        true,
+        `mirrored stage must contain fw-app.build.json source: ${rel}`,
+      );
+    }
+    assert.equal(
+      fs.existsSync(path.join(mirror, 'bin', 'assets', 'ocr', 'runtimes', '1.0', 'windows-x64', '.complete.json')),
+      true,
+      'mirrored stage must preserve nested OCR completion markers',
+    );
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('cloud workflows gate portable builds with verify-app-isolation, resilient L4 cache, and matching dry-run permissions', () => {
+  const cacheWf = fs.readFileSync(path.join(REPO_ROOT, '.github', 'workflows', 'build-windows-cache.yml'), 'utf8');
+  const releaseWf = fs.readFileSync(path.join(REPO_ROOT, '.github', 'workflows', 'release.yml'), 'utf8');
+
+  const isoInvocation = 'verify-app-isolation/run.mjs --app-dir "artifacts/snow-shot-$ver-portable-stage"';
+  for (const [name, content] of [
+    ['build-windows-cache.yml', cacheWf],
+    ['release.yml', releaseWf],
+  ]) {
+    const isoIdx = content.indexOf(isoInvocation);
+    const uploadIdx = content.indexOf('actions/upload-artifact@');
+    assert.ok(isoIdx > 0, `${name} must run verify-app-isolation against the staged portable directory`);
+    assert.ok(uploadIdx > isoIdx, `${name} must run verify-app-isolation before uploading fw-app-raw`);
+    assert.match(
+      content,
+      /Save L4 OCR & QR assets cache[\s\S]*?if:.*\(success\(\) \|\| failure\(\)\).*steps\.setup\.outputs\.ocr-cache-hit != 'true' && steps\.setup\.outputs\.ocr-cache-key != ''/,
+      `${name} L4 OCR/QR cache save must survive late verification failures`,
+    );
+  }
+
+  const dryRunBlock = cacheWf.slice(cacheWf.indexOf('verify-store-dry-run:'));
+  assert.match(
+    dryRunBlock,
+    /permissions:\s*\r?\n\s+contents:\s*write/,
+    'verify-store-dry-run must declare contents: write to satisfy callee release-fw-app.yml without startup_failure',
+  );
+  assert.match(dryRunBlock, /dry_run:\s*true/, 'verify-store-dry-run must keep dry_run: true');
+});

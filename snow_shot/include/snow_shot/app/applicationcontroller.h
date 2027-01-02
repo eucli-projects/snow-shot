@@ -8,6 +8,7 @@
 #include <functional>
 
 class QApplication;
+class MainWindow;
 
 namespace snow_shot::app {
 class ApplicationController final : public QObject {
@@ -20,6 +21,11 @@ class ApplicationController final : public QObject {
     // Explicit file launches present before background startup and maintenance.
     void start(const QStringList& initialArguments = {}, std::function<void()> maintenance = {});
     void showMainWindow();
+    MainWindow* ensureMainWindowForHost();
+    [[nodiscard]] MainWindow* mainWindowIfCreated() const;
+    void openSettingsPageForHost();
+    void setTraySuppressed(bool suppressed);
+    void setAutoUpdateSuppressed(bool suppressed);
     [[nodiscard]] bool acceptsLaunchRequest(const QStringList& arguments) const;
     void handleLaunchRequest(const QStringList& arguments,
                              std::function<void()> firstFileFinished = {});

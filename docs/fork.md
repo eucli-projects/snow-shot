@@ -24,8 +24,11 @@
    - 将原 `AGENTS.md` 与 `.cursor/rules/related-tests.mdc` 中的有效构建、编码、国际化与聚焦测试规范吸收至 [docs/development.md](development.md) 后移除 AI 工具污染文件；
    - 清理上游社区模板（`CONTRIBUTING.md`）、重复中文根 README、原作者微软商店隐私审核草稿、过程测试备忘，以及原作者 Homebrew/Scoop/WinGet 自动发版工作流；
    - 规范 6 篇上游大写技术文档命名，重构根 `README.md` 一跳直达总目录，并接入轻重分离的云端文档门禁 `.github/workflows/doc-check.yml` 与统一验证流 `.github/workflows/ci.yml`。
-3. **FastWindow 商店发布接入基建（暂不发版）**：
-   - 新增 FastWindow 应用清单 `fw-app.json`、版本单一事实源 `release.json` 及版本一致性核验脚本 `scripts/fw-version.mjs`（校验 `release.json` 与 `CMakeLists.txt` 中 `SNOW_SHOT_VERSION` 严格一致）；
+3. **FastWindow v5 桌面运行时、自隔离与云端商店发布接入**：
+   - 新增 FastWindow v5 桌面运行时基础设施（`snow_shot/src/fastwindow/`）：支持本地受控 HTTP 通道（`fw-app-control-ready` / `fw-app-commands` / `fw-app-window-bounds` 事件与令牌鉴权）、`open-main`/`open-settings` 宿主快捷命令、单实例二次启动转发、优雅退出落盘 `window-bounds.json`，以及 `user-data/` 扁平便携自隔离；
+   - 实现四级启动配置覆写（`CLI > Env > launch.local.json > 默认值`），支持 `--instance` / `--data-dir` 与 `SNOW_SHOT_INSTANCE` / `SNOW_SHOT_DATA_DIR`，非法覆写退出码 `2` 快速失败且零目录污染，生效覆写时在界面角落呈现可见标识；
+   - 新增 FastWindow 应用清单 `fw-app.json`、标准装配构建配方 `fw-app.build.json`、版本单一事实源 `release.json` 及版本/配方核验脚本与单测（`scripts/fw-version.mjs`、`scripts/tests/fw-package.test.mjs`）；
+   - 新增应用级黑盒实机隔离自检原子 `.dev-tools/general-verification-tools/verify-app-isolation/`（单元测试纳入 `verify-unit`，真机双开验收接入 `build-windows-cache.yml` 与 `release.yml` 上传产物前的硬门禁）；
    - 新增手动触发云端发布工作流 `.github/workflows/release.yml` 与云端缓存预热工作流 `.github/workflows/build-windows-cache.yml`，共享复合动作 `.github/actions/setup-snow-shot-windows`（L1-L6 多层缓存互通并由 `verify-build-cache` 静态门禁守护），由 `scripts/package-fw-app.ps1` 装配确定性便携包并对接组织统一领域发布中枢 `eucli-projects/fast-window-release-workflows`；
    - 在 `scripts/package-snow-shot.ps1` 的 Windows 系统 DLL 导入白名单中补充标准系统库 `wevtapi.dll`（适配 GitHub `windows-2025-vs2026` / MSVC 14.52 静态运行时自动引入的 Windows Event Log 系统依赖）；
    - 为云端发版增加环境变量一键开关 `SNOW_DISABLE_LTCG=1`（默认开启极速正式模式：保留 `-O2` 正式优化与静态单文件形态，仅关闭耗时的跨模块 `/GL`+`/LTCG` 全局重链接，将改代码后的链接耗时从 ~23 分钟压至分钟级；工作流勾选 `enable_ltcg=true` 即可一键切回上游完整 LTCG 模式）。

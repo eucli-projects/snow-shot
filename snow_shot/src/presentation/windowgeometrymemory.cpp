@@ -100,10 +100,13 @@ bool WindowGeometryMemory::eventFilter(QObject* watched, QEvent* event) {
     switch (event->type()) {
     case QEvent::Show:
         m_wasShown = true;
-        applyPendingRestore();
+        if (!m_widget->property("snowFastWindowManagedGeometry").toBool()) {
+            applyPendingRestore();
+        }
         break;
     case QEvent::WindowActivate:
-        if (!m_pendingRestoreGeometry && m_widget->isVisible() && !m_widget->isMinimized())
+        if (!m_widget->property("snowFastWindowManagedGeometry").toBool() &&
+            !m_pendingRestoreGeometry && m_widget->isVisible() && !m_widget->isMinimized())
             applyPendingMaximization();
         break;
     case QEvent::Move:

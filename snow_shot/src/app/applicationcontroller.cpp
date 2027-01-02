@@ -40,7 +40,6 @@
 #include "snow_shot/presentation/imagecompressionwindow.h"
 #include "snow_shot/presentation/screenshotexportartifact.h"
 #include "../presentation/services/historybatchexport_p.h"
-
 #include "snow_shot/presentation/focusedinputcontroller.h"
 #include "snow_shot/presentation/globalshortcutmanager.h"
 #include "snow_shot/presentation/globalcanvascontroller.h"
@@ -58,8 +57,6 @@
 #include "snow_shot/presentation/directcapturecontroller.h"
 #if SNOW_SHOT_ENABLE_TEXT_TRANSLATION
 #include "snow_shot/presentation/selectedtexttranslationcoordinator.h"
-#endif
-#if SNOW_SHOT_ENABLE_TEXT_TRANSLATION
 #include "snow_shot/presentation/selectedtexttranslationcontroller.h"
 #endif
 #include "snow_shot/presentation/screenshotmessageservice.h"
@@ -90,7 +87,6 @@
 #include "snow_shot/storage/applicationstorage.h"
 #include "snow_shot/storage/settingsadapters.h"
 #include "widgets/message.h"
-
 #include <QApplication>
 #include <QEvent>
 #include <QDir>
@@ -102,7 +98,6 @@
 #include <QTimer>
 #include <QtMath>
 #include <QUuid>
-
 #include <memory>
 #include <utility>
 #include <future>
@@ -112,7 +107,6 @@
 #include "snow_shot/platform/windows/windowalwaysontop.h"
 #include <qt_windows.h>
 #endif
-
 namespace snow_shot::app {
 namespace {
 const QString kPinBorderWidthKey = QStringLiteral("pin_to_screen/border_width");
@@ -142,7 +136,6 @@ const QString kOcrModelTypeKey = QStringLiteral("text_recognition/model_type");
 const QString kOcrTextDetectionProcessingKey =
     QStringLiteral("text_recognition/text_detection_processing");
 const QString kMcpEnabledKey = QStringLiteral("mcp/enabled");
-
 QStringList stringList(const QJsonValue& value) {
     QStringList result;
     for (const QJsonValue& item : value.toArray()) {
@@ -150,7 +143,6 @@ QStringList stringList(const QJsonValue& value) {
     }
     return result;
 }
-
 storage::PinnedWindowRepository* initializedPinnedWindowRepository() {
     auto& applicationStorage = storage::ApplicationStorage::instance();
     if (!applicationStorage.isInitialized()) {
@@ -171,13 +163,11 @@ storage::PinnedWindowRepository* initializedPinnedWindowRepository() {
     return &pins;
 }
 } // namespace
-
 class ApplicationController::Impl {
   public:
     using CaptureOrigin = ScreenshotController::CaptureOrigin;
     enum class QuickActionRouting { Default, TryActiveScreenshot };
     enum class OwnedPause { None, Relocation, UpdateHandoff };
-
     Impl(ApplicationController& owner, QApplication& application)
         : q(owner), app(application), restartCoordinator(application),
           groupManager(initializedPinnedWindowRepository()),
@@ -862,11 +852,9 @@ class ApplicationController::Impl {
             facts.foreground = runtime::currentProcessOwnsForegroundWindow();
         return inspectOperation(operation, facts);
     }
-
     [[nodiscard]] bool storeUpdateBusy() const {
         return !inspectAdmission(ApplicationOperation::Store).allowed();
     }
-
     bool checkpointForStoreUpdate() {
         for (auto* window : QApplication::topLevelWidgets()) {
             if (auto* pin = qobject_cast<ScreenshotPinnedWindow*>(window))
@@ -874,7 +862,6 @@ class ApplicationController::Impl {
         }
         return storage::ApplicationStorage::instance().flushNow().success;
     }
-
     std::shared_future<void> terminalCheckpointForStoreUpdate() {
         groupManager.stackingCoordinator()->shutdown();
         auto& storage = storage::ApplicationStorage::instance();
@@ -902,11 +889,9 @@ class ApplicationController::Impl {
         }
         return result;
     }
-
     [[nodiscard]] bool restartAllowed() const {
         return inspectAdmission(ApplicationOperation::Restart).allowed();
     }
-
     [[nodiscard]] bool memoryTrimmingIsSafe() const {
         if (!inspectAdmission(ApplicationOperation::Trim).allowed())
             return false;
@@ -916,7 +901,6 @@ class ApplicationController::Impl {
             return floatingToolbar.ownsIdleSurface(window);
         });
     }
-
     void restoreApplicationInput(ApplicationInputGuard& input) {
         const QPointer<ApplicationController> lifetime(&q);
         input.active = &input == handoffInput && handoffPauseRequested;
@@ -928,10 +912,11 @@ class ApplicationController::Impl {
             (!screenshotController || screenshotController->captureAvailable()));
         if (!lifetime)
             return;
-        systemTray.setEnabled(!applicationSuspended() && storage::ApplicationStorage::instance()
-                                                             .configuration()
-                                                             .value(kTrayEnabledKey)
-                                                             .toBool());
+        systemTray.setEnabled(!traySuppressed && !applicationSuspended() &&
+                              storage::ApplicationStorage::instance()
+                                  .configuration()
+                                  .value(kTrayEnabledKey)
+                                  .toBool());
     }
 
     void acquireApplicationPause(QuiescenceSession& pause, ApplicationInputGuard& input) {
@@ -1509,7 +1494,8 @@ class ApplicationController::Impl {
                          &permissions, &presentation::AppPermissionService::refresh);
         permissions.refresh();
 #endif
-        systemTray.show();
+        if (!traySuppressed)
+            systemTray.show();
         focusedInput.initialize();
         globalShortcutManager.initialize();
         globalMouseManager.setCaptureAvailable(ensureScreenshotController()->captureAvailable());
@@ -1537,7 +1523,11 @@ class ApplicationController::Impl {
     }
 
     void finishStartup(std::function<void()> maintenance) {
-        deferredStartup.start({[this] { updates->start(); }, std::move(maintenance),
+        deferredStartup.start({[this] {
+                                   if (!autoUpdateSuppressed && updates != nullptr)
+                                       updates->start();
+                               },
+                               std::move(maintenance),
                                [this] {
                                    if (auto* controller = ensureScreenshotController())
                                        controller->prewarmResources();
@@ -1718,7 +1708,7 @@ class ApplicationController::Impl {
                 storage::colorFromRgbaString(value.toString()));
         } else if (key == kTrayEnabledKey) {
             const bool enabled = value.isBool() ? value.toBool() : true;
-            systemTray.setEnabled(enabled && !applicationSuspended());
+            systemTray.setEnabled(!traySuppressed && enabled && !applicationSuspended());
             ScreenshotPinnedWindow::setRuntimeTrayEnabled(enabled);
         } else if (key == kTrayUseSystemIconColorKey) {
             systemTray.setUseSystemIconColor(value.toBool(false));
@@ -2237,7 +2227,6 @@ class ApplicationController::Impl {
             }
         };
     }
-
     bool editHistoryRecord(const QString& id) {
         const auto records = storage::ApplicationStorage::instance().captureHistory().records();
         const auto found = std::find_if(records.cbegin(), records.cend(),
@@ -2256,7 +2245,6 @@ class ApplicationController::Impl {
         ensureImageEditingWindowCoordinator().presentHistory(*found);
         return true;
     }
-
     presentation::ImageEditingWindowCoordinator& ensureImageEditingWindowCoordinator() {
         if (!imageEditingWindowCoordinator) {
             presentation::ImageEditingServices services;
@@ -2282,7 +2270,6 @@ class ApplicationController::Impl {
         }
         return *imageEditingWindowCoordinator;
     }
-
     presentation::ImageSplitWindowCoordinator& ensureImageSplitWindowCoordinator() {
         if (!imageSplitWindowCoordinator) {
             presentation::ImageSplitWindowServices services;
@@ -2301,7 +2288,6 @@ class ApplicationController::Impl {
         }
         return *imageSplitWindowCoordinator;
     }
-
     presentation::ImageStitchingWindowCoordinator& ensureImageStitchingWindowCoordinator() {
         if (!imageStitchingWindowCoordinator) {
             presentation::ImageStitchingWindowServices services;
@@ -2320,7 +2306,6 @@ class ApplicationController::Impl {
         }
         return *imageStitchingWindowCoordinator;
     }
-
 #if SNOW_SHOT_ENABLE_TEXT_TRANSLATION
     presentation::SelectedTextTranslationCoordinator& ensureSelectedTextTranslationCoordinator() {
         if (!selectedTextTranslationCoordinator) {
@@ -2361,7 +2346,6 @@ class ApplicationController::Impl {
         }
         return *selectedTextTranslationCoordinator;
     }
-
 #endif
     presentation::DirectCaptureController& ensureDirectCaptureController() {
         if (!directCaptureController) {
@@ -2386,13 +2370,11 @@ class ApplicationController::Impl {
         }
         return *directCaptureController;
     }
-
     void showMainWindow() {
         if (storage::ApplicationStorage::instance().directoryChanging())
             return;
         ensureMainWindow().showAndActivate();
     }
-
     void restorePinnedWindows() {
         static_cast<void>(actionGate.dispatch([this]() {
             if (ScreenshotController* controller = ensureScreenshotController()) {
@@ -2400,7 +2382,6 @@ class ApplicationController::Impl {
             }
         }));
     }
-
     void dispatchGlobalMouseEvent(const presentation::GlobalMouseDragEvent& event) {
         runtime::RuntimeActivityTracker::shared().markActivity();
         using Kind = presentation::GlobalMouseDragEvent::Kind;
@@ -2431,11 +2412,9 @@ class ApplicationController::Impl {
             break;
         }
     }
-
     void showGeneralSettings() {
         ensureMainWindow().showGeneralSettings();
     }
-
     ApplicationController& q;
     QApplication& app;
     ApplicationRestartCoordinator restartCoordinator;
@@ -2481,8 +2460,6 @@ class ApplicationController::Impl {
     }
 #if SNOW_SHOT_ENABLE_TEXT_TRANSLATION
     std::unique_ptr<SnowShotApiClient> translationClient;
-#endif
-#if SNOW_SHOT_ENABLE_TEXT_TRANSLATION
     translation::TranslationService* translationService = nullptr;
 #endif
 #if !SNOW_SHOT_EDITION_MINI
@@ -2515,6 +2492,8 @@ class ApplicationController::Impl {
 #endif
     bool started = false;
     bool shuttingDown = false;
+    bool traySuppressed = false;
+    bool autoUpdateSuppressed = false;
     DeferredStartup deferredStartup{q, [this] { return actionsAvailable(); }};
     std::unique_ptr<runtime::MemoryOptimizationController> memoryOptimization;
     std::unique_ptr<StoreUpdateLifecycle> storeLifecycle;
@@ -2526,18 +2505,33 @@ class ApplicationController::Impl {
 
 ApplicationController::ApplicationController(QApplication& application, QObject* parent)
     : QObject(parent), m_impl(std::make_unique<Impl>(*this, application)) {}
-
 ApplicationController::~ApplicationController() = default;
-
 void ApplicationController::start(const QStringList& initialArguments,
                                   std::function<void()> maintenance) {
     m_impl->start(initialArguments, std::move(maintenance));
 }
-
 void ApplicationController::showMainWindow() {
     m_impl->showMainWindow();
 }
-
+MainWindow* ApplicationController::ensureMainWindowForHost() {
+    return &m_impl->ensureMainWindow();
+}
+MainWindow* ApplicationController::mainWindowIfCreated() const {
+    return m_impl->mainWindow.data();
+}
+void ApplicationController::openSettingsPageForHost() {
+    m_impl->showGeneralSettings();
+}
+void ApplicationController::setTraySuppressed(bool suppressed) {
+    m_impl->traySuppressed = suppressed;
+    if (suppressed) {
+        m_impl->systemTray.setEnabled(false);
+        m_impl->systemTray.hide();
+    }
+}
+void ApplicationController::setAutoUpdateSuppressed(bool suppressed) {
+    m_impl->autoUpdateSuppressed = suppressed;
+}
 bool ApplicationController::acceptsLaunchRequest(const QStringList& arguments) const {
 #ifdef Q_OS_WIN
     if (m_impl->updates && m_impl->updates->handoffPending()) {

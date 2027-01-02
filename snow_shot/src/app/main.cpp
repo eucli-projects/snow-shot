@@ -3,6 +3,11 @@
 #include "snow_shot/platform/applicationqos.h"
 #include "snow_shot/app/applicationcontroller.h"
 #include "snow_shot/app/applicationrestart.h"
+#ifdef Q_OS_WIN
+#include "snow_shot/fastwindow/pre_qt_bootstrap.h"
+#include "snow_shot/fastwindow/runtime_host.h"
+#include "snow_shot/presentation/mainwindow.h"
+#endif
 #include <QLocalServer>
 #include <QLocalSocket>
 #include <QUuid>
@@ -449,8 +454,18 @@ int main(int argc, char* argv[]) {
         return 0;
     }
 #endif
+#ifdef Q_OS_WIN
+    std::optional<snow_shot::fastwindow::PreQtBootstrapResult> fwBootstrap;
+    if (!administratorRestart) {
+        fwBootstrap = snow_shot::fastwindow::bootstrapPreQt(argc, argv);
+        if (fwBootstrap->action != snow_shot::fastwindow::BootstrapAction::Continue) {
+            return fwBootstrap->exitCode;
+        }
+    }
+#else
     if (!administratorRestart)
         snow_shot::storage::initializeStorageLayout();
+#endif
     struct DiagnosticsLifetime {
         bool started = false;
         ~DiagnosticsLifetime() {
@@ -528,9 +543,14 @@ int main(int argc, char* argv[]) {
     }
     // Forwarding processes need only Qt and the instance protocol. Storage probes,
     // helper processes and display discovery belong to the primary instance.
-    const auto processArguments =
+    auto processArguments =
         applicationRestart ? snow_shot::app::normalApplicationArguments(QApplication::arguments())
                            : QApplication::arguments();
+#ifdef Q_OS_WIN
+    if (fwBootstrap.has_value()) {
+        processArguments = snow_shot::fastwindow::stripFastWindowArgs(processArguments);
+    }
+#endif
     auto launchArguments = snow_shot::app::processLaunchOperands(processArguments);
     const bool updaterRelaunch = snow_shot::update::isStartupUpdateRelaunch(launchArguments);
     launchArguments = snow_shot::update::normalStartupArguments(std::move(launchArguments));
@@ -550,6 +570,21 @@ int main(int argc, char* argv[]) {
     }
     QObject::connect(&app, &QCoreApplication::aboutToQuit, &singleInstance,
                      [&singleInstance] { singleInstance.stopAcceptingLaunchRequests(); });
+#ifdef Q_OS_WIN
+    std::unique_ptr<snow_shot::fastwindow::FastWindowRuntimeHost> fwRuntimeHost;
+    if (fwBootstrap.has_value()) {
+        fwRuntimeHost = std::make_unique<snow_shot::fastwindow::FastWindowRuntimeHost>(
+            fwBootstrap->fwArgs, fwBootstrap->launchConfig);
+        QString singleInstanceError;
+        if (!fwRuntimeHost->startSingleInstanceServer(&singleInstanceError)) {
+            snow_shot::fastwindow::writeStartupErrorAndFlush(singleInstanceError);
+            return 2;
+        }
+    }
+    const bool managedByFastWindow = fwRuntimeHost != nullptr;
+#else
+    constexpr bool managedByFastWindow = false;
+#endif
 
     // The previous primary may have exited while this process was starting Qt.
     if (!diagnosticsLifetime.started) {
@@ -559,7 +594,7 @@ int main(int argc, char* argv[]) {
 
 #ifndef Q_OS_MACOS
     // macOS updates use a downloaded DMG, not the standalone transaction helper.
-    if (!snow_shot::app::distribution::isStoreManaged()) {
+    if (!managedByFastWindow && !snow_shot::app::distribution::isStoreManaged()) {
         const QString executableDirectory = QCoreApplication::applicationDirPath();
         const QString updateRoot = updateInstallationRoot(executableDirectory);
         const QString updateHelper =
@@ -728,7 +763,7 @@ int main(int argc, char* argv[]) {
     snow_shot::presentation::LanguageManager::instance().initialize();
     snow_shot::presentation::styles::ThemeManager::instance().initialize(app);
 #ifdef Q_OS_WIN
-    if (!snow_shot::app::distribution::isStoreManaged() && !updaterRelaunch &&
+    if (!managedByFastWindow && !snow_shot::app::distribution::isStoreManaged() && !updaterRelaunch &&
         snow_shot::update::startupUpdateMayDelayLaunch(launchArguments) &&
         applicationStorage.configuration().value(QStringLiteral("updates/mode")).toString() ==
             u"next_launch") {
@@ -800,34 +835,44 @@ int main(int argc, char* argv[]) {
     adqt::widgets::AdTooltip::installApplicationTooltips();
 
     snow_shot::app::ApplicationController applicationController(app);
+#ifdef Q_OS_WIN
+    if (fwRuntimeHost) {
+        applicationController.setAutoUpdateSuppressed(true);
+        applicationController.setTraySuppressed(fwBootstrap->fwArgs.launched);
+    }
+#endif
     singleInstance.setLaunchRequestAdmission([&](const QStringList& arguments) {
         return applicationController.acceptsLaunchRequest(arguments);
     });
-    applicationController.start(launchArguments, [&] {
+    std::function<void()> startupMaintenance;
+    if (!managedByFastWindow) {
+        startupMaintenance = [&] {
 #ifdef Q_OS_WIN
-        if (!snow_shot::storage::storageLayout().portable())
-            snow_shot::platform::windows::removeExpiredShellBatches(
-                snow_shot::platform::windows::shellBatchDirectory(
-                    snow_shot::app::edition::isMini,
-                    snow_shot::app::distribution::isStoreManaged()));
-        const snow_shot::platform::windows::ShellContextMenuRegistration registration;
-        const auto result = registration.change(registration.preferences(
-            snow_shot::storage::ApplicationStorage::instance().configuration().snapshot()));
-        if (!result.success) {
-            snow_shot::app::reportStartupRegistrationFailure(result.error);
-        }
+            if (!snow_shot::storage::storageLayout().portable())
+                snow_shot::platform::windows::removeExpiredShellBatches(
+                    snow_shot::platform::windows::shellBatchDirectory(
+                        snow_shot::app::edition::isMini,
+                        snow_shot::app::distribution::isStoreManaged()));
+            const snow_shot::platform::windows::ShellContextMenuRegistration registration;
+            const auto result = registration.change(registration.preferences(
+                snow_shot::storage::ApplicationStorage::instance().configuration().snapshot()));
+            if (!result.success) {
+                snow_shot::app::reportStartupRegistrationFailure(result.error);
+            }
 #endif
 #ifndef Q_OS_MACOS
-        const auto startupSettings = snow_shot::storage::SystemSettings();
-        const auto startupResult = snow_shot::platform::windows::reconcileStartupMode(
-            !startupSettings.autoStartAtBoot() ? snow_shot::platform::windows::StartupMode::Off
-            : startupSettings.launchAsAdministrator()
-                ? snow_shot::platform::windows::StartupMode::ElevatedTask
-                : snow_shot::platform::windows::StartupMode::Registry);
-        if (!startupResult.success)
-            snow_shot::app::reportStartupRegistrationFailure(startupResult.error);
+            const auto startupSettings = snow_shot::storage::SystemSettings();
+            const auto startupResult = snow_shot::platform::windows::reconcileStartupMode(
+                !startupSettings.autoStartAtBoot() ? snow_shot::platform::windows::StartupMode::Off
+                : startupSettings.launchAsAdministrator()
+                    ? snow_shot::platform::windows::StartupMode::ElevatedTask
+                    : snow_shot::platform::windows::StartupMode::Registry);
+            if (!startupResult.success)
+                snow_shot::app::reportStartupRegistrationFailure(startupResult.error);
 #endif
-    });
+        };
+    }
+    applicationController.start(launchArguments, std::move(startupMaintenance));
     QTimer::singleShot(0, &app, [&] {
         singleInstance.setLaunchRequestHandler(
             [&applicationController](const QStringList& arguments) {
@@ -836,11 +881,36 @@ int main(int argc, char* argv[]) {
             });
         singleInstance.finishPrimaryStartup();
     });
+#ifdef Q_OS_WIN
+    if (fwRuntimeHost) {
+        QString hostError;
+        const bool attached = fwRuntimeHost->attach(
+            {
+                [&applicationController]() -> QMainWindow* {
+                    return applicationController.ensureMainWindowForHost();
+                },
+                [&applicationController]() -> QMainWindow* {
+                    return applicationController.mainWindowIfCreated();
+                },
+                [&applicationController]() { applicationController.openSettingsPageForHost(); },
+                [&applicationController]() { applicationController.setTraySuppressed(true); },
+                []() { QCoreApplication::quit(); },
+            },
+            &hostError);
+        if (!attached) {
+            snow_shot::fastwindow::writeStartupErrorAndFlush(hostError);
+            fwRuntimeHost->dispose();
+            return 2;
+        }
+        QObject::connect(&app, &QCoreApplication::aboutToQuit, fwRuntimeHost.get(),
+                         [host = fwRuntimeHost.get()]() { host->dispose(); });
+    }
+#endif
     if (administratorRestart)
         applicationController.showMainWindow();
     snow_shot::diagnostics::logEvent(QStringLiteral("snow_shot.app"),
                                      QStringLiteral("application.ready"));
-    if (!launchArguments.contains(QStringLiteral("--autostart")) &&
+    if (!managedByFastWindow && !launchArguments.contains(QStringLiteral("--autostart")) &&
         launchArguments.contains(QStringLiteral("--show-main-window"))) {
         applicationController.showMainWindow();
     }

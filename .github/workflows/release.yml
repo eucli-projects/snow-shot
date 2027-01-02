@@ -48,6 +48,7 @@ jobs:
         run: |
           node scripts/fw-version.mjs --check
           node --test "scripts/tests/*.test.mjs"
+          node --test .dev-tools/general-verification-tools/verify-app-isolation/run.test.mjs
 
       - name: Setup toolchain & restore/build L1-L6 caches
         id: setup
@@ -66,8 +67,16 @@ jobs:
           $sw.Stop()
           Write-Host "[cache-audit] Release build & stage elapsed: $([math]::Round($sw.Elapsed.TotalSeconds, 1))s"
 
-      - name: Save L4 OCR & QR assets cache (on miss)
-        if: steps.setup.outputs.ocr-cache-hit != 'true'
+      - name: Verify FastWindow v5 app isolation & control protocol
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ver = (Get-Content release.json -Raw | ConvertFrom-Json).version
+          node .dev-tools/general-verification-tools/verify-app-isolation/run.mjs --app-dir "artifacts/snow-shot-$ver-portable-stage"
+          if ($LASTEXITCODE -ne 0) { throw "verify-app-isolation failed ($LASTEXITCODE)" }
+
+      - name: Save L4 OCR & QR assets cache (on miss, preserve even on late failure)
+        if: (success() || failure()) && steps.setup.outputs.ocr-cache-hit != 'true' && steps.setup.outputs.ocr-cache-key != ''
         uses: actions/cache/save@v6
         with:
           path: |

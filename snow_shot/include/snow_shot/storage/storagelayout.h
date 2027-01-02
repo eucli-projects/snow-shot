@@ -46,6 +46,7 @@ struct StorageLayout {
     QString localData;
     QString systemCache;
     QString legacyLocalData;
+    bool strictIsolated = false;
 
     bool operator==(const StorageLayout&) const = default;
     [[nodiscard]] bool portable() const {

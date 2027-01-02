@@ -59,6 +59,30 @@ QString physicalDirectory(const QString& path) {
 }
 #endif
 
+QString resolveExecutableDirectory(const QString& requested) {
+    QString executableDirectory = requested;
+    if (executableDirectory.isEmpty()) {
+#ifdef Q_OS_WIN
+        wchar_t path[32768]{};
+        const DWORD length = GetModuleFileNameW(nullptr, path, 32768);
+        executableDirectory =
+            QFileInfo(QString::fromWCharArray(path, static_cast<int>(length))).absolutePath();
+#elif defined(Q_OS_MACOS)
+        // Diagnostics locate the bundled crash handler before QApplication exists.
+        // Qt's applicationDirPath() is unavailable until that application is created.
+        uint32_t size = 0;
+        _NSGetExecutablePath(nullptr, &size);
+        QByteArray path(static_cast<qsizetype>(size), Qt::Uninitialized);
+        if (_NSGetExecutablePath(path.data(), &size) == 0) {
+            executableDirectory = QFileInfo(QFile::decodeName(path.constData())).canonicalPath();
+        }
+#else
+        executableDirectory = QCoreApplication::applicationDirPath();
+#endif
+    }
+    return QDir::cleanPath(executableDirectory);
+}
+
 } // namespace
 
 StorageLayout platformStorageLayout(const PathInputs& inputs) {
@@ -112,28 +136,19 @@ StorageDirectoryIssue ensureWritableDirectory(const QString& path) {
 }
 
 StorageLayout inspectStorageLayout(const PathInputs& inputs) {
-    auto paths = platformStorageLayout(inputs);
-    QString executableDirectory = inputs.executableDirectory;
-    if (executableDirectory.isEmpty()) {
-#ifdef Q_OS_WIN
-        wchar_t path[32768]{};
-        const DWORD length = GetModuleFileNameW(nullptr, path, 32768);
-        executableDirectory =
-            QFileInfo(QString::fromWCharArray(path, static_cast<int>(length))).absolutePath();
-#elif defined(Q_OS_MACOS)
-        // Diagnostics locate the bundled crash handler before QApplication exists.
-        // Qt's applicationDirPath() is unavailable until that application is created.
-        uint32_t size = 0;
-        _NSGetExecutablePath(nullptr, &size);
-        QByteArray path(static_cast<qsizetype>(size), Qt::Uninitialized);
-        if (_NSGetExecutablePath(path.data(), &size) == 0) {
-            executableDirectory = QFileInfo(QFile::decodeName(path.constData())).canonicalPath();
-        }
-#else
-        executableDirectory = QCoreApplication::applicationDirPath();
-#endif
+    const QString executableDirectory = resolveExecutableDirectory(inputs.executableDirectory);
+    if (!inputs.explicitPortableDirectory.isEmpty()) {
+        StorageLayout paths;
+        paths.location = StorageLocation::Portable;
+        paths.executableDirectory = executableDirectory;
+        paths.requestedPortable =
+            QDir::cleanPath(QDir::fromNativeSeparators(inputs.explicitPortableDirectory));
+        paths.strictIsolated = true;
+        return paths;
     }
-    executableDirectory = QDir::cleanPath(executableDirectory);
+
+    auto paths = platformStorageLayout(inputs);
+    paths.strictIsolated = inputs.strictIsolated;
     paths.executableDirectory = executableDirectory;
     if (inputs.packaged || !QDir::isAbsolutePath(executableDirectory))
         return paths;
@@ -171,11 +186,18 @@ StorageLayout prepareStorageLayout(StorageLayout paths) {
 #else
     paths.resolvedPortable = paths.requestedPortable;
 #endif
-    if (paths.fallbackIssue != StorageDirectoryIssue::None)
+    if (paths.fallbackIssue != StorageDirectoryIssue::None) {
+        if (paths.strictIsolated) {
+            paths.location = StorageLocation::System;
+        }
         return paths;
+    }
     const auto& root = paths.resolvedPortable;
     if (root.isEmpty()) {
         paths.fallbackIssue = StorageDirectoryIssue::InvalidSelection;
+        if (paths.strictIsolated) {
+            paths.location = StorageLocation::System;
+        }
         return paths;
     }
     auto portable = paths;
@@ -183,12 +205,21 @@ StorageLayout prepareStorageLayout(StorageLayout paths) {
     portable.defaultDirectory = root;
     portable.deviceStateDirectory = child(root, kDeviceStateDirectory.toString());
     const auto& state = portable.deviceStateDirectory;
-    if (!sharedRuntime) {
+    if (paths.strictIsolated) {
+        portable.systemData = root;
+        portable.localData = root;
+        portable.legacyLocalData = root;
+        portable.previousRuntimeDirectory.clear();
+        portable.runtimeDirectory = child(state, QStringLiteral("runtime"));
+    } else if (!sharedRuntime) {
         portable.previousRuntimeDirectory = paths.runtimeDirectory;
         portable.runtimeDirectory = child(state, QStringLiteral("runtime"));
     }
     portable.mcp = child(state, QStringLiteral("mcp"));
     portable.cache = child(state, QStringLiteral("cache"));
+    if (paths.strictIsolated) {
+        portable.systemCache = portable.cache;
+    }
     portable.temporary = child(state, QStringLiteral("temp"));
 
     // Validate the complete update subtree before the runtime probe creates anything.
@@ -201,8 +232,12 @@ StorageLayout prepareStorageLayout(StorageLayout paths) {
     } else {
         paths.fallbackIssue = ensureWritableDirectory(portable.runtimeDirectory);
     }
-    if (paths.fallbackIssue != StorageDirectoryIssue::None)
+    if (paths.fallbackIssue != StorageDirectoryIssue::None) {
+        if (paths.strictIsolated) {
+            paths.location = StorageLocation::System;
+        }
         return paths;
+    }
     return portable;
 }
 

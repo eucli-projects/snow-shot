@@ -75,7 +75,7 @@ bool importAccount(const StorageLayout& paths, const QString& legacyFile, const 
     const auto previous = QDir(directory).filePath(legacyFile);
     if (previous != target && QFileInfo::exists(previous))
         return importPersistentFile(previous, target);
-    if (paths.legacyLocalData.isEmpty())
+    if (paths.strictIsolated || paths.legacyLocalData.isEmpty())
         return true;
     const auto source =
         QDir(paths.legacyLocalData).filePath(QStringLiteral("account-secrets/") + legacyFile);
@@ -83,7 +83,7 @@ bool importAccount(const StorageLayout& paths, const QString& legacyFile, const 
 }
 
 bool importDevicePreferences(const StorageLayout& paths) {
-    if (!paths.portable() || paths.localData.isEmpty())
+    if (!paths.portable() || paths.strictIsolated || paths.localData.isEmpty())
         return true;
     const QDir previous(QDir(paths.localData).filePath(kDeviceStateDirectory));
     bool success = true;
@@ -96,12 +96,12 @@ bool importDevicePreferences(const StorageLayout& paths) {
 }
 
 bool importStartupJournal(const StorageLayout& paths, const QString& name) {
-    return !paths.portable() || paths.localData.isEmpty() ||
+    return !paths.portable() || paths.strictIsolated || paths.localData.isEmpty() ||
            importPersistentFile(QDir(paths.localData).filePath(name), paths.startupJournal(name));
 }
 
 bool importUpdateState(const StorageLayout& paths) {
-    if (!paths.portable() || paths.systemCache.isEmpty())
+    if (!paths.portable() || paths.strictIsolated || paths.systemCache.isEmpty())
         return true;
     const auto name = QStringLiteral("state.json");
     const auto root = QFileInfo(paths.executableDirectory).dir().absolutePath();
