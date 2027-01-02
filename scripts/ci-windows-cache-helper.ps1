@@ -4,6 +4,7 @@ param(
     [ValidateSet(
         'probe-host',
         'compute-qt-abi-key',
+        'assert-vcpkg-no-ltcg',
         'prefetch-cargo-workspaces',
         'restore-git-mtimes',
         'prune-vcpkg-for-cache',
@@ -111,6 +112,38 @@ switch ($Action) {
         if ($env:GITHUB_OUTPUT) {
             "qt_abi_hash=$abiHash" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
         }
+    }
+
+    'assert-vcpkg-no-ltcg' {
+        if ($env:SNOW_DISABLE_LTCG -ne '1') {
+            Write-Host "[cache-audit] LTCG enabled — skipping vcpkg no-LTCG bitcode assertion."
+            break
+        }
+        . (Join-Path $PSScriptRoot 'snow-build-environment.ps1')
+        $msvcBin = Add-SnowMsvcToolsToPath -Architecture x64
+        $dumpbin = Join-Path $msvcBin 'dumpbin.exe'
+        $libDir = Join-Path $repoRoot '.tools\vcpkg\installed\static\x64-windows-static\lib'
+        $samples = @('zlib.lib', 'minizip-ng.lib', 'avcodec.lib')
+        $offenders = [Collections.Generic.List[string]]::new()
+        foreach ($name in $samples) {
+            $libPath = Join-Path $libDir $name
+            if (-not (Test-Path -LiteralPath $libPath -PathType Leaf)) {
+                throw "Expected static vcpkg library missing for no-LTCG check: $libPath"
+            }
+            $out = (& $dumpbin /nologo /headers $libPath 2>&1 | Out-String)
+            if ($LASTEXITCODE -ne 0) {
+                throw "dumpbin /headers failed for $libPath ($LASTEXITCODE)"
+            }
+            # MSVC /GL writes an anonymous object header with the LTCG CLSID
+            # {0CB3FE38-D9A5-4DAB-AC9B-D6B6222653C2} (distinct from /bigobj CLSID).
+            if ($out -match '0CB3FE38-D9A5-4DAB-AC9B-D6B6222653C2') {
+                $offenders.Add($name)
+            }
+        }
+        if ($offenders.Count -gt 0) {
+            throw "Fast no-LTCG build detected /GL bitcode inside static vcpkg libraries: $($offenders -join ', ')"
+        }
+        Write-Host "[cache-audit] Verified zero /GL LTCG bitcode in vcpkg static libraries ($($samples -join ', '))."
     }
 
     'prefetch-cargo-workspaces' {

@@ -112,9 +112,9 @@ runs:
       shell: pwsh
       env:
         MODE_TAG: ${{ steps.mode.outputs.tag }}
-        VCPKG_HASH: ${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'cmake/vcpkg-overlay-ports/**', 'cmake/vcpkg-overlay-triplets/**', 'scripts/build-toolchain.json', 'scripts/bootstrap.ps1') }}
+        VCPKG_HASH: ${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'cmake/vcpkg-overlay-ports/**', 'cmake/vcpkg-overlay-triplets/**', 'cmake/vcpkg-overlay-triplets-fast/**', 'scripts/build-toolchain.json', 'scripts/bootstrap.ps1') }}
       run: |
-        $key = "snow-shot-vcpkg-static-x64-$env:MODE_TAG-v1-$env:VCPKG_HASH"
+        $key = "snow-shot-vcpkg-static-x64-$env:MODE_TAG-v2-$env:VCPKG_HASH"
         "key=$key" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
         Write-Host "[cache-audit] L2 vcpkg key: $key"
 
@@ -154,6 +154,8 @@ runs:
         Write-Host "[cache-audit] L2 vcpkg MISS — bootstrapping static dependencies..."
         pwsh -NoProfile -File scripts/bootstrap.ps1 -SkipQtValidation -VcpkgVariants Static -Architecture x64
         if ($LASTEXITCODE -ne 0) { throw "bootstrap.ps1 failed ($LASTEXITCODE)" }
+        pwsh -NoProfile -File scripts/ci-windows-cache-helper.ps1 -Action assert-vcpkg-no-ltcg
+        if ($LASTEXITCODE -ne 0) { throw "vcpkg no-LTCG verification failed ($LASTEXITCODE)" }
         pwsh -NoProfile -File scripts/ci-windows-cache-helper.ps1 -Action prune-vcpkg-for-cache
         $sw.Stop()
         Write-Host "[cache-audit] L2 vcpkg built in $([math]::Round($sw.Elapsed.TotalSeconds, 1))s"
@@ -171,6 +173,7 @@ runs:
         HIT: ${{ steps.vcpkg-cache.outputs.cache-hit }}
       run: |
         Write-Host "[cache-audit] L2 vcpkg Static: hit=$($env:HIT -eq 'true')"
+        pwsh -NoProfile -File scripts/ci-windows-cache-helper.ps1 -Action assert-vcpkg-no-ltcg
         pwsh -NoProfile -File scripts/ci-windows-cache-helper.ps1 -Action report-dir-size -Path ".tools/vcpkg" -Label "L2-vcpkg"
 
     # ---------- L3: Static Qt 6.12.0 LTS kit ----------

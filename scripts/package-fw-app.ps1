@@ -77,29 +77,28 @@ if ([string]::IsNullOrWhiteSpace($StageDir)) {
         $fingerprint = Get-SnowConfigureFingerprint -Preset $releasePreset -BuildEnvironment $buildEnv
         $cachePath = Join-Path $buildDirectory 'CMakeCache.txt'
         $disableLtcg = ($env:SNOW_DISABLE_LTCG -eq '1')
-        $expectedRelOpt = if ($disableLtcg) { 'OFF' } else { 'ON' }
+        $expectedDisableLtcg = if ($disableLtcg) { 'ON' } else { 'OFF' }
         $cacheReady = (Test-SnowConfigureState -BuildDirectory $buildDirectory -Fingerprint $fingerprint) -and
             (Test-Path -LiteralPath $cachePath -PathType Leaf)
         if ($cacheReady) {
             $cacheLines = Get-Content -LiteralPath $cachePath
             $hasManifest = ($cacheLines -contains "SNOW_SHOT_OCR_ASSET_MANIFEST:FILEPATH=$ocrManifestForward") -or
                 ($cacheLines -contains "SNOW_SHOT_OCR_ASSET_MANIFEST:FILEPATH=$ocrManifestPath")
-            $hasOptMode = ($cacheLines -contains "SNOW_APPS_ENABLE_RELEASE_OPTIMIZATION:BOOL=$expectedRelOpt") -and
-                ($cacheLines -contains "SNOW_APPS_ENABLE_RELEASE_SIZE_OPTIMIZATION:BOOL=$expectedRelOpt")
-            $cacheReady = $hasManifest -and $hasOptMode
+            $hasReleaseContract = ($cacheLines -contains 'SNOW_APPS_ENABLE_RELEASE_OPTIMIZATION:BOOL=ON') -and
+                ($cacheLines -contains 'SNOW_APPS_ENABLE_RELEASE_SIZE_OPTIMIZATION:BOOL=ON') -and
+                ($cacheLines -contains "SNOW_APPS_DISABLE_LTCG:BOOL=$expectedDisableLtcg")
+            $cacheReady = $hasManifest -and $hasReleaseContract
         }
         if ($cacheReady) {
             Write-Host "[package-fw-app] CMake configuration fingerprint unchanged (LTCG=$(-not $disableLtcg)) — skipping configure and building snow_shot incrementally."
         } else {
             $configureArgs = @(Get-SnowConfigureArguments -Preset $releasePreset -BuildDirectory $buildDirectory)
-            $configureArgs += "-DSNOW_SHOT_OCR_ASSET_MANIFEST=$ocrManifestForward"
-            if ($disableLtcg) {
-                $configureArgs += @(
-                    '-DSNOW_APPS_ENABLE_RELEASE_OPTIMIZATION=OFF',
-                    '-DSNOW_APPS_ENABLE_RELEASE_SIZE_OPTIMIZATION=OFF',
-                    '-DCMAKE_INTERPROCEDURAL_OPTIMIZATION_RELEASE=OFF'
-                )
-            }
+            $configureArgs += @(
+                "-DSNOW_SHOT_OCR_ASSET_MANIFEST=$ocrManifestForward",
+                '-DSNOW_APPS_ENABLE_RELEASE_OPTIMIZATION=ON',
+                '-DSNOW_APPS_ENABLE_RELEASE_SIZE_OPTIMIZATION=ON',
+                "-DSNOW_APPS_DISABLE_LTCG=$expectedDisableLtcg"
+            )
             Write-Host "[package-fw-app] Configuring $releasePreset for FastWindow target snow_shot (LTCG=$(-not $disableLtcg))..."
             & cmake @configureArgs
             if ($LASTEXITCODE -ne 0) {

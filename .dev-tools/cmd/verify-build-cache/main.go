@@ -152,6 +152,7 @@ func inspectSharedCacheAction(raw string) []toolutil.Finding {
 		desc  string
 	}{
 		{"vcpkg.json", "vcpkg 清单哈希"},
+		{"cmake/vcpkg-overlay-triplets-fast/**", "快速模式 vcpkg triplet 哈希"},
 		{"scripts/qt-toolchain.json", "静态 Qt 版本哈希"},
 		{"scripts/static-qt-features.json", "静态 Qt 特性哈希"},
 		{"snow_shot/packaging/snow-shot-ocr-asset-manifest.json", "OCR 资产清单哈希"},

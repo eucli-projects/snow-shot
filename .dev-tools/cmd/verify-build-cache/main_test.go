@@ -27,7 +27,7 @@ func seedValidCacheRepo(t *testing.T) string {
 runs:
   using: composite
   steps:
-    - run: echo "${{ hashFiles('vcpkg.json', 'scripts/qt-toolchain.json', 'scripts/static-qt-features.json', 'snow_shot/packaging/snow-shot-ocr-asset-manifest.json', 'cmake/FetchSnowShotQrModels.cmake', '**/Cargo.lock') }}"
+    - run: echo "${{ hashFiles('vcpkg.json', 'cmake/vcpkg-overlay-triplets-fast/**', 'scripts/qt-toolchain.json', 'scripts/static-qt-features.json', 'snow_shot/packaging/snow-shot-ocr-asset-manifest.json', 'cmake/FetchSnowShotQrModels.cmake', '**/Cargo.lock') }}"
 `)
 	wf := "jobs:\n  build:\n    steps:\n      - uses: ./.github/actions/setup-snow-shot-windows\n"
 	writeFile(t, root, releaseWfRel, wf)
@@ -67,7 +67,7 @@ func TestVerifyBuildCacheRejectsViolations(t *testing.T) {
 runs:
   using: composite
   steps:
-    - run: echo "${{ github.job }}-${{ hashFiles('vcpkg.json', 'scripts/qt-toolchain.json', 'scripts/static-qt-features.json', 'snow_shot/packaging/snow-shot-ocr-asset-manifest.json', 'cmake/FetchSnowShotQrModels.cmake', '**/Cargo.lock') }}"
+    - run: echo "${{ github.job }}-${{ hashFiles('vcpkg.json', 'cmake/vcpkg-overlay-triplets-fast/**', 'scripts/qt-toolchain.json', 'scripts/static-qt-features.json', 'snow_shot/packaging/snow-shot-ocr-asset-manifest.json', 'cmake/FetchSnowShotQrModels.cmake', '**/Cargo.lock') }}"
 `)
 		var stdout, stderr bytes.Buffer
 		if code := run([]string{"--root", root}, &stdout, &stderr); code != 1 {
@@ -102,7 +102,7 @@ runs:
   using: composite
   steps:
     - uses: dtolnay/rust-toolchain@stable
-    - run: echo "${{ hashFiles('vcpkg.json', 'scripts/qt-toolchain.json', 'scripts/static-qt-features.json', 'snow_shot/packaging/snow-shot-ocr-asset-manifest.json', 'cmake/FetchSnowShotQrModels.cmake', '**/Cargo.lock') }}"
+    - run: echo "${{ hashFiles('vcpkg.json', 'cmake/vcpkg-overlay-triplets-fast/**', 'scripts/qt-toolchain.json', 'scripts/static-qt-features.json', 'snow_shot/packaging/snow-shot-ocr-asset-manifest.json', 'cmake/FetchSnowShotQrModels.cmake', '**/Cargo.lock') }}"
 `)
 		var stdout, stderr bytes.Buffer
 		if code := run([]string{"--root", root}, &stdout, &stderr); code != 1 {

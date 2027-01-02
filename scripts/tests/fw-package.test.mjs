@@ -148,3 +148,27 @@ test('cache helper restores deterministic git commit mtimes per file', { skip: !
     fs.rmSync(repoDir, { recursive: true, force: true });
   }
 });
+
+test('fast no-LTCG overlay triplet avoids vcpkg env-stripping and /GL bitcode', () => {
+  const fastTripletRaw = fs.readFileSync(
+    path.join(REPO_ROOT, 'cmake', 'vcpkg-overlay-triplets-fast', 'x64-windows-static.cmake'),
+    'utf8',
+  );
+  const fastTriplet = fastTripletRaw
+    .split(/\r?\n/)
+    .filter((line) => !line.trimStart().startsWith('#'))
+    .join('\n');
+  assert.match(fastTriplet, /\/O2 \/GL- \/Gw \/Gy/, 'fast triplet must emit native /O2 /GL- objects');
+  assert.match(fastTriplet, /\/OPT:REF \/OPT:ICF/, 'fast triplet must preserve /OPT:REF /OPT:ICF');
+  assert.doesNotMatch(fastTriplet, /\/GL(?:\s|")/, 'fast triplet must never enable /GL');
+  assert.doesNotMatch(fastTriplet, /\/LTCG/, 'fast triplet must never enable /LTCG');
+  assert.doesNotMatch(fastTriplet, /\$ENV\{/, 'fast triplet must not read stripped env vars');
+
+  const bootstrap = fs.readFileSync(path.join(REPO_ROOT, 'scripts', 'bootstrap.ps1'), 'utf8');
+  const fastIdx = bootstrap.indexOf('cmake/vcpkg-overlay-triplets-fast');
+  const baseIdx = bootstrap.indexOf('cmake/vcpkg-overlay-triplets\'');
+  assert.ok(fastIdx > 0 && baseIdx > fastIdx, 'bootstrap must prepend fast overlay triplets before base overlay');
+
+  const warnings = fs.readFileSync(path.join(REPO_ROOT, 'cmake', 'ProjectWarnings.cmake'), 'utf8');
+  assert.match(warnings, /SNOW_APPS_DISABLE_LTCG/, 'ProjectWarnings must expose SNOW_APPS_DISABLE_LTCG native-codegen hook');
+});
