@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const PACKAGER = path.join(REPO_ROOT, 'scripts', 'package-fw-app.ps1');
+const CACHE_HELPER = path.join(REPO_ROOT, 'scripts', 'ci-windows-cache-helper.ps1');
 
 function hasPwsh() {
   try {
@@ -85,5 +86,65 @@ test('rejects stage missing required executable or license notice', { skip: !has
     });
   } finally {
     fs.rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('cache helper handles empty directories safely under StrictMode', { skip: !hasPwsh() }, () => {
+  const emptyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'snow-shot-empty-dir-'));
+  try {
+    const out = execFileSync(
+      'pwsh',
+      ['-NoProfile', '-File', CACHE_HELPER, '-Action', 'report-dir-size', '-Path', emptyDir, '-Label', 'empty-check'],
+      { cwd: REPO_ROOT, encoding: 'utf8' },
+    );
+    assert.match(out, /Size\(empty-check\): 0 MiB/);
+  } finally {
+    fs.rmSync(emptyDir, { recursive: true, force: true });
+  }
+});
+
+test('cache helper restores deterministic git commit mtimes per file', { skip: !hasPwsh() }, () => {
+  const repoDir = fs.mkdtempSync(path.join(os.tmpdir(), 'snow-shot-git-mtime-'));
+  try {
+    const git = (args, extraEnv = {}) => execFileSync('git', ['-C', repoDir, ...args], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        GIT_AUTHOR_NAME: 'Test',
+        GIT_AUTHOR_EMAIL: 'test@example.com',
+        GIT_COMMITTER_NAME: 'Test',
+        GIT_COMMITTER_EMAIL: 'test@example.com',
+        ...extraEnv,
+      },
+    });
+    git(['init']);
+    fs.writeFileSync(path.join(repoDir, 'old.txt'), 'v1\n', 'utf8');
+    git(['add', 'old.txt']);
+    git(['commit', '-m', 'c1'], {
+      GIT_AUTHOR_DATE: '1700000000 +0000',
+      GIT_COMMITTER_DATE: '1700000000 +0000',
+    });
+    fs.writeFileSync(path.join(repoDir, 'new.txt'), 'v2\n', 'utf8');
+    git(['add', 'new.txt']);
+    git(['commit', '-m', 'c2'], {
+      GIT_AUTHOR_DATE: '1700003600 +0000',
+      GIT_COMMITTER_DATE: '1700003600 +0000',
+    });
+    // Simulate fresh checkout resetting both files to current wall-clock time.
+    const now = new Date();
+    fs.utimesSync(path.join(repoDir, 'old.txt'), now, now);
+    fs.utimesSync(path.join(repoDir, 'new.txt'), now, now);
+
+    execFileSync(
+      'pwsh',
+      ['-NoProfile', '-File', CACHE_HELPER, '-Action', 'restore-git-mtimes', '-Path', repoDir],
+      { cwd: REPO_ROOT, encoding: 'utf8' },
+    );
+    const oldSec = Math.round(fs.statSync(path.join(repoDir, 'old.txt')).mtimeMs / 1000);
+    const newSec = Math.round(fs.statSync(path.join(repoDir, 'new.txt')).mtimeMs / 1000);
+    assert.equal(oldSec, 1700000000, 'untouched file must restore to its earlier commit timestamp');
+    assert.equal(newSec, 1700003600, 'edited file must restore to its newer commit timestamp');
+  } finally {
+    fs.rmSync(repoDir, { recursive: true, force: true });
   }
 });

@@ -6,6 +6,10 @@ inputs:
     description: 'deps (L1 toolchain + L2 vcpkg static + L3 static Qt) or build (deps + L4 OCR + L5 Cargo registry + L6 incremental build tree)'
     required: false
     default: 'deps'
+  enable_ltcg:
+    description: 'Set to true for full whole-program LTCG size optimization (~23m link); false (default) uses fast -O2 native static release (~1m link)'
+    required: false
+    default: 'false'
 
 outputs:
   qt-cache-key:
@@ -39,7 +43,21 @@ outputs:
 runs:
   using: composite
   steps:
-    # ---------- L1: Host probe & toolchain (CMake >= 4.2, Rust stable + OCR nightly) ----------
+    # ---------- L0: Resolve Fast (-O2, no-LTCG) vs Full-LTCG mode & export SNOW_DISABLE_LTCG ----------
+    - name: Resolve build optimization mode
+      id: mode
+      shell: pwsh
+      env:
+        ENABLE_LTCG: ${{ inputs.enable_ltcg }}
+      run: |
+        $isLtcg = ($env:ENABLE_LTCG -eq 'true')
+        $modeTag = if ($isLtcg) { 'ltcg' } else { 'fast' }
+        $disableVal = if ($isLtcg) { '0' } else { '1' }
+        "SNOW_DISABLE_LTCG=$disableVal" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+        "tag=$modeTag" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+        Write-Host "[cache-audit] Optimization mode: $modeTag (SNOW_DISABLE_LTCG=$disableVal)"
+
+    # ---------- L1: Host probe & toolchain (CMake >= 4.2, Rust 1.98.1 + OCR nightly) ----------
     - name: Probe Windows host toolchain & disk budget
       id: probe
       shell: pwsh
@@ -93,9 +111,10 @@ runs:
       id: vcpkg-key
       shell: pwsh
       env:
+        MODE_TAG: ${{ steps.mode.outputs.tag }}
         VCPKG_HASH: ${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'cmake/vcpkg-overlay-ports/**', 'cmake/vcpkg-overlay-triplets/**', 'scripts/build-toolchain.json', 'scripts/bootstrap.ps1') }}
       run: |
-        $key = "snow-shot-vcpkg-static-x64-v1-$env:VCPKG_HASH"
+        $key = "snow-shot-vcpkg-static-x64-$env:MODE_TAG-v1-$env:VCPKG_HASH"
         "key=$key" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
         Write-Host "[cache-audit] L2 vcpkg key: $key"
 
@@ -159,14 +178,15 @@ runs:
       id: qt-key
       shell: pwsh
       env:
-        QT_FILES_HASH: ${{ hashFiles('scripts/qt-toolchain.json', 'scripts/static-qt-features.json', 'scripts/qtbase-*.patch', 'scripts/build-static-qt.ps1') }}
+        MODE_TAG: ${{ steps.mode.outputs.tag }}
+        QT_FILES_HASH: ${{ hashFiles('scripts/qt-toolchain.json', 'scripts/static-qt-features.json', 'scripts/qtbase-*.patch', 'scripts/build-static-qt.ps1', 'scripts/snow-build-environment.ps1') }}
       run: |
         $ErrorActionPreference = 'Stop'
         pwsh -NoProfile -File scripts/ci-windows-cache-helper.ps1 -Action compute-qt-abi-key
         $lines = Get-Content -LiteralPath $env:GITHUB_OUTPUT
         $abiLine = ($lines | Where-Object { $_ -like 'qt_abi_hash=*' } | Select-Object -Last 1)
         $abi = $abiLine.Split('=', 2)[1]
-        $key = "snow-shot-qt-static-x64-v1-$env:QT_FILES_HASH-$abi"
+        $key = "snow-shot-qt-static-x64-$env:MODE_TAG-v1-$env:QT_FILES_HASH-$abi"
         "key=$key" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
         Write-Host "[cache-audit] L3 Static Qt key: $key"
 
@@ -277,15 +297,21 @@ runs:
       run: pwsh -NoProfile -File scripts/ci-windows-cache-helper.ps1 -Action prefetch-cargo-workspaces
 
     # ---------- L6: Incremental C++/Qt/Rust build tree (build stage only) ----------
+    - name: Restore deterministic git commit mtimes (prevents false checkout recompiles)
+      if: inputs.stage == 'build'
+      shell: pwsh
+      run: pwsh -NoProfile -File scripts/ci-windows-cache-helper.ps1 -Action restore-git-mtimes
+
     - name: Compute L6 incremental build tree cache key
       id: build-key
       if: inputs.stage == 'build'
       shell: pwsh
       env:
+        MODE_TAG: ${{ steps.mode.outputs.tag }}
         QT_KEY: ${{ steps.qt-key.outputs.key }}
         SRC_HASH: ${{ hashFiles('CMakeLists.txt', 'CMakePresets.json', 'cmake/**', 'snow_shot/**', 'snow_image/**', 'snow_memory/**', 'ant_design_qt/**', 'snow-crates/**', 'snow_rust_ffi/**', 'snow-draw-engine/**', 'snow_draw_qt/**') }}
       run: |
-        $prefix = "snow-shot-build-x64-v2-$($env:QT_KEY.Substring($env:QT_KEY.Length - 24))"
+        $prefix = "snow-shot-build-x64-$env:MODE_TAG-v2-$($env:QT_KEY.Substring($env:QT_KEY.Length - 24))"
         $key = "$prefix-$env:SRC_HASH"
         "key=$key" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
         "prefix=$prefix" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
@@ -300,8 +326,7 @@ runs:
         key: ${{ steps.build-key.outputs.key }}
         restore-keys: |
           ${{ steps.build-key.outputs.prefix }}-
-          snow-shot-build-x64-v2-
-          snow-shot-build-x64-v1-
+          snow-shot-build-x64-${{ steps.mode.outputs.tag }}-v2-
 
     - name: Print build-stage cache restore summary
       if: inputs.stage == 'build'

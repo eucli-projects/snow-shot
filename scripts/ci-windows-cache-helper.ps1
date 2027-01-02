@@ -5,6 +5,7 @@ param(
         'probe-host',
         'compute-qt-abi-key',
         'prefetch-cargo-workspaces',
+        'restore-git-mtimes',
         'prune-vcpkg-for-cache',
         'prune-qt-temp',
         'prune-build-for-cache',
@@ -22,10 +23,11 @@ $repoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 
 function Get-DirectorySizeMiB([string]$TargetPath) {
     if (-not (Test-Path -LiteralPath $TargetPath)) { return 0.0 }
-    $sum = (Get-ChildItem -LiteralPath $TargetPath -Recurse -File -Force -ErrorAction SilentlyContinue |
-        Measure-Object -Property Length -Sum).Sum
-    if ($null -eq $sum) { return 0.0 }
-    return [math]::Round(($sum / 1MB), 1)
+    $files = @(Get-ChildItem -LiteralPath $TargetPath -Recurse -File -Force -ErrorAction SilentlyContinue)
+    if ($files.Count -eq 0) { return 0.0 }
+    $measure = $files | Measure-Object -Property Length -Sum
+    if ($null -eq $measure -or $null -eq $measure.Sum) { return 0.0 }
+    return [math]::Round(($measure.Sum / 1MB), 1)
 }
 
 function Remove-IfExists([string]$TargetPath) {
@@ -71,6 +73,7 @@ switch ($Action) {
             ForEach-Object { "$($_.Name): free=$([math]::Round($_.Free/1GB, 1))GB" }
 
         Write-Host "[cache-audit] Host CPU cores: $env:NUMBER_OF_PROCESSORS | Drives: $($drives -join ', ')"
+        Write-Host "[cache-audit] Build mode: $(if ($env:SNOW_DISABLE_LTCG -eq '1') { 'fast (no-LTCG, -O2)' } else { 'ltcg (full whole-program optimization)' })"
         Write-Host "[cache-audit] MSVC toolset: $env:VCToolsVersion ($msvcBin)"
         Write-Host "[cache-audit] CMake: $cmakeVer (meets >=4.2: $cmakeOk) | Ninja: $ninjaVer"
         Write-Host "[cache-audit] Rust: $rustcVer (matches pin ${pinnedRustVersion}: $rustOk) | OCR nightly pin: $ocrToolchain | libclang(x64): $(if ($libclangProbe) { $libclangProbe } else { '<missing>' })"
@@ -132,6 +135,68 @@ switch ($Action) {
         }
         $sw.Stop()
         Write-Host "[cache-audit] Prefetched all 4 Cargo workspaces (incl. offline metadata deps) in $([math]::Round($sw.Elapsed.TotalSeconds, 1))s"
+    }
+
+    'restore-git-mtimes' {
+        $targetRepo = if (-not [string]::IsNullOrWhiteSpace($Path)) {
+            [IO.Path]::GetFullPath($Path)
+        } else {
+            $repoRoot
+        }
+        $sw = [Diagnostics.Stopwatch]::StartNew()
+        $fileEpochs = @{}
+        $currentEpoch = $null
+        $oldestEpoch = $null
+        $logLines = & git -C $targetRepo -c core.quotepath=false log --format="__COMMIT__ %ct" --name-only
+        if ($LASTEXITCODE -ne 0) { throw "git log failed in $targetRepo ($LASTEXITCODE)" }
+        foreach ($line in $logLines) {
+            if ([string]::IsNullOrWhiteSpace($line)) { continue }
+            if ($line.StartsWith('__COMMIT__ ')) {
+                $currentEpoch = [long]$line.Substring(11).Trim()
+                $oldestEpoch = $currentEpoch
+                continue
+            }
+            if ($null -ne $currentEpoch -and -not $fileEpochs.ContainsKey($line)) {
+                $fileEpochs[$line] = $currentEpoch
+            }
+        }
+        if ($null -eq $oldestEpoch) {
+            throw "No commits found while restoring git mtimes in $targetRepo"
+        }
+        $trackedFiles = & git -C $targetRepo -c core.quotepath=false ls-files
+        if ($LASTEXITCODE -ne 0) { throw "git ls-files failed in $targetRepo ($LASTEXITCODE)" }
+        $updated = 0
+        foreach ($rel in $trackedFiles) {
+            if ([string]::IsNullOrWhiteSpace($rel)) { continue }
+            $full = Join-Path $targetRepo ($rel.Replace('/', [IO.Path]::DirectorySeparatorChar))
+            if (-not (Test-Path -LiteralPath $full -PathType Leaf)) { continue }
+            $epoch = if ($fileEpochs.ContainsKey($rel)) { $fileEpochs[$rel] } else { $oldestEpoch }
+            [IO.File]::SetLastWriteTimeUtc($full, [DateTimeOffset]::FromUnixTimeSeconds($epoch).UtcDateTime)
+            $updated++
+        }
+        $submodules = @(& git -C $targetRepo submodule status --recursive 2>$null)
+        $subUpdated = 0
+        foreach ($subLine in $submodules) {
+            if ($subLine -match '^\s*[-+U ]?[0-9a-f]{40}\s+(\S+)') {
+                $subRel = $Matches[1]
+                $subDir = Join-Path $targetRepo ($subRel.Replace('/', [IO.Path]::DirectorySeparatorChar))
+                if (-not (Test-Path -LiteralPath $subDir -PathType Container)) { continue }
+                $subEpochRaw = (& git -C $subDir log -1 --format=%ct 2>$null | Select-Object -First 1)
+                if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($subEpochRaw)) { continue }
+                $subUtc = [DateTimeOffset]::FromUnixTimeSeconds([long]$subEpochRaw.Trim()).UtcDateTime
+                $subFiles = @(& git -C $subDir -c core.quotepath=false ls-files 2>$null)
+                foreach ($sf in $subFiles) {
+                    if ([string]::IsNullOrWhiteSpace($sf)) { continue }
+                    $fullSub = Join-Path $subDir ($sf.Replace('/', [IO.Path]::DirectorySeparatorChar))
+                    if (Test-Path -LiteralPath $fullSub -PathType Leaf) {
+                        [IO.File]::SetLastWriteTimeUtc($fullSub, $subUtc)
+                        $subUpdated++
+                    }
+                }
+            }
+        }
+        $sw.Stop()
+        Write-Host "[cache-audit] Restored deterministic git commit mtimes: root=$updated files, submodules=$subUpdated files in $([math]::Round($sw.Elapsed.TotalSeconds, 2))s"
     }
 
     'prune-vcpkg-for-cache' {

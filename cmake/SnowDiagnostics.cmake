@@ -88,9 +88,14 @@ if(WIN32)
 
     if(NOT SNOW_SHOT_DISTRIBUTION_CHANNEL STREQUAL "store")
         set(_snow_updater_crash_manifest "${CMAKE_CURRENT_BINARY_DIR}/generated/snow-updater-crash-$<CONFIG>.rsp")
-        # MSVC's release bridge uses whole-program optimization. Set the link mode up front.
-        file(GENERATE OUTPUT "${_snow_updater_crash_manifest}"
-            CONTENT "${_snow_crash_link_manifest}\n$<$<CONFIG:Release>:/LTCG\n>")
+        if(SNOW_APPS_ENABLE_RELEASE_OPTIMIZATION)
+            # MSVC's release bridge uses whole-program optimization. Set the link mode up front.
+            file(GENERATE OUTPUT "${_snow_updater_crash_manifest}"
+                CONTENT "${_snow_crash_link_manifest}\n$<$<CONFIG:Release>:/LTCG\n>")
+        else()
+            file(GENERATE OUTPUT "${_snow_updater_crash_manifest}"
+                CONTENT "${_snow_crash_link_manifest}\n")
+        endif()
         set(SNOW_UPDATER_CRASH_FEATURE crash-diagnostics)
         set(SNOW_UPDATER_CRASH_ENVIRONMENT "SNOW_CRASHPAD_LINK_FILE=${_snow_updater_crash_manifest}")
     endif()
