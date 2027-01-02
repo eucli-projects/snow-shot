@@ -263,8 +263,10 @@ switch ($Action) {
         $hasExe = Test-Path -LiteralPath $mainExe -PathType Leaf
         if (Test-Path -LiteralPath $buildDir -PathType Container) {
             # Drop non-incremental packaging temp stages & symbol ZIPs while keeping vc*.pdb
-            # (MSBuild incremental compile DBs) and snow_shot.pdb / snow_shot_updater.pdb
+            # (MSBuild incremental compile DBs), cargo/**/*.pdb (Cargo output fingerprints for
+            # snow-ocr-process / build scripts), and snow_shot.pdb / snow_shot_updater.pdb
             # (required by collect-snow-shot-symbols.ps1 on warm no-rebuild runs).
+            $cargoBuildRoot = (Join-Path $buildDir 'cargo') + [IO.Path]::DirectorySeparatorChar
             Get-ChildItem -LiteralPath $buildDir -Directory -ErrorAction SilentlyContinue |
                 Where-Object {
                     $_.Name -like 'ocr-runtime-prepare-*' -or
@@ -278,6 +280,7 @@ switch ($Action) {
                 Remove-Item -Force -ErrorAction SilentlyContinue
             Get-ChildItem -LiteralPath $buildDir -Recurse -File -Include '*.pdb', '*.ipdb', '*.iobj' -ErrorAction SilentlyContinue |
                 Where-Object {
+                    -not $_.FullName.StartsWith($cargoBuildRoot, [StringComparison]::OrdinalIgnoreCase) -and
                     $_.Name -notlike 'vc*.pdb' -and
                     $_.Name -ine 'snow_shot.pdb' -and
                     $_.Name -ine 'snow_shot_updater.pdb'

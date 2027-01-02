@@ -1,4 +1,4 @@
-﻿[CmdletBinding()]
+[CmdletBinding()]
 param(
     [string]$OutDir = 'release-raw-artifact',
     [string]$StageDir = '',
@@ -78,6 +78,9 @@ if ([string]::IsNullOrWhiteSpace($StageDir)) {
         $cachePath = Join-Path $buildDirectory 'CMakeCache.txt'
         $disableLtcg = ($env:SNOW_DISABLE_LTCG -eq '1')
         $expectedDisableLtcg = if ($disableLtcg) { 'ON' } else { 'OFF' }
+        $baseTriplets = (Resolve-FromRepo 'cmake/vcpkg-overlay-triplets').Replace('\', '/')
+        $fastTriplets = (Resolve-FromRepo 'cmake/vcpkg-overlay-triplets-fast').Replace('\', '/')
+        $expectedOverlayTriplets = if ($disableLtcg) { "$fastTriplets;$baseTriplets" } else { $baseTriplets }
         $cacheReady = (Test-SnowConfigureState -BuildDirectory $buildDirectory -Fingerprint $fingerprint) -and
             (Test-Path -LiteralPath $cachePath -PathType Leaf)
         if ($cacheReady) {
@@ -86,7 +89,9 @@ if ([string]::IsNullOrWhiteSpace($StageDir)) {
                 ($cacheLines -contains "SNOW_SHOT_OCR_ASSET_MANIFEST:FILEPATH=$ocrManifestPath")
             $hasReleaseContract = ($cacheLines -contains 'SNOW_APPS_ENABLE_RELEASE_OPTIMIZATION:BOOL=ON') -and
                 ($cacheLines -contains 'SNOW_APPS_ENABLE_RELEASE_SIZE_OPTIMIZATION:BOOL=ON') -and
-                ($cacheLines -contains "SNOW_APPS_DISABLE_LTCG:BOOL=$expectedDisableLtcg")
+                ($cacheLines -contains "SNOW_APPS_DISABLE_LTCG:BOOL=$expectedDisableLtcg") -and
+                (($cacheLines -contains "VCPKG_OVERLAY_TRIPLETS:STRING=$expectedOverlayTriplets") -or
+                 ($cacheLines -contains "VCPKG_OVERLAY_TRIPLETS:UNINITIALIZED=$expectedOverlayTriplets"))
             $cacheReady = $hasManifest -and $hasReleaseContract
         }
         if ($cacheReady) {
@@ -97,7 +102,8 @@ if ([string]::IsNullOrWhiteSpace($StageDir)) {
                 "-DSNOW_SHOT_OCR_ASSET_MANIFEST=$ocrManifestForward",
                 '-DSNOW_APPS_ENABLE_RELEASE_OPTIMIZATION=ON',
                 '-DSNOW_APPS_ENABLE_RELEASE_SIZE_OPTIMIZATION=ON',
-                "-DSNOW_APPS_DISABLE_LTCG=$expectedDisableLtcg"
+                "-DSNOW_APPS_DISABLE_LTCG=$expectedDisableLtcg",
+                "-DVCPKG_OVERLAY_TRIPLETS:STRING=$expectedOverlayTriplets"
             )
             Write-Host "[package-fw-app] Configuring $releasePreset for FastWindow target snow_shot (LTCG=$(-not $disableLtcg))..."
             & cmake @configureArgs

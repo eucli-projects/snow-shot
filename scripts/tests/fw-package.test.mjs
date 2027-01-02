@@ -171,4 +171,18 @@ test('fast no-LTCG overlay triplet avoids vcpkg env-stripping and /GL bitcode', 
 
   const warnings = fs.readFileSync(path.join(REPO_ROOT, 'cmake', 'ProjectWarnings.cmake'), 'utf8');
   assert.match(warnings, /SNOW_APPS_DISABLE_LTCG/, 'ProjectWarnings must expose SNOW_APPS_DISABLE_LTCG native-codegen hook');
+
+  const fwPackager = fs.readFileSync(PACKAGER, 'utf8');
+  assert.match(
+    fwPackager,
+    /VCPKG_OVERLAY_TRIPLETS:STRING=\$expectedOverlayTriplets/,
+    'package-fw-app.ps1 must forward fast overlay triplets to CMake so vcpkg manifest mode never overwrites fast static libs',
+  );
+
+  const cacheHelper = fs.readFileSync(CACHE_HELPER, 'utf8');
+  assert.match(
+    cacheHelper,
+    /cargoBuildRoot/,
+    'prune-build-for-cache must preserve cargo/**/*.pdb so Cargo does not falsely recompile snow-ocr-process on warm runs',
+  );
 });

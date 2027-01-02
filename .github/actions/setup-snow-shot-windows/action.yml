@@ -314,7 +314,7 @@ runs:
         QT_KEY: ${{ steps.qt-key.outputs.key }}
         SRC_HASH: ${{ hashFiles('CMakeLists.txt', 'CMakePresets.json', 'cmake/**', 'snow_shot/**', 'snow_image/**', 'snow_memory/**', 'ant_design_qt/**', 'snow-crates/**', 'snow_rust_ffi/**', 'snow-draw-engine/**', 'snow_draw_qt/**') }}
       run: |
-        $prefix = "snow-shot-build-x64-$env:MODE_TAG-v2-$($env:QT_KEY.Substring($env:QT_KEY.Length - 24))"
+        $prefix = "snow-shot-build-x64-$env:MODE_TAG-v3-$($env:QT_KEY.Substring($env:QT_KEY.Length - 24))"
         $key = "$prefix-$env:SRC_HASH"
         "key=$key" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
         "prefix=$prefix" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
@@ -329,6 +329,7 @@ runs:
         key: ${{ steps.build-key.outputs.key }}
         restore-keys: |
           ${{ steps.build-key.outputs.prefix }}-
+          snow-shot-build-x64-${{ steps.mode.outputs.tag }}-v3-
           snow-shot-build-x64-${{ steps.mode.outputs.tag }}-v2-
 
     - name: Print build-stage cache restore summary
