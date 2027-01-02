@@ -204,6 +204,11 @@ if (-not $SkipDependencyInstall) {
             Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName "portfile.cmake") -PathType Leaf } |
             Sort-Object Name |
             ForEach-Object { "--overlay-ports=$($_.FullName)" })
+        $overlayTripletArguments = @()
+        if ($env:SNOW_DISABLE_LTCG -eq "1" -and $variant -eq "Static" -and $Architecture -eq "x64") {
+            $overlayTripletArguments += "--overlay-triplets=$(Join-Path $repoRoot 'cmake/vcpkg-overlay-triplets-fast')"
+        }
+        $overlayTripletArguments += "--overlay-triplets=$(Join-Path $repoRoot 'cmake/vcpkg-overlay-triplets')"
         $vcpkgArguments = @(
             "install",
             "--x-manifest-root=$repoRoot",
@@ -211,8 +216,7 @@ if (-not $SkipDependencyInstall) {
             "--triplet=$triplet",
             "--host-triplet=$($windowsTarget.HostTriplet)",
               "--x-feature=snow-shot"
-          ) + $overlayPortArguments + @(
-              "--overlay-triplets=$(Join-Path $repoRoot 'cmake/vcpkg-overlay-triplets')",
+          ) + $overlayPortArguments + $overlayTripletArguments + @(
               "--clean-after-build"
           )
         if ($variant -eq "Dynamic") {

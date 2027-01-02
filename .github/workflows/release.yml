@@ -13,6 +13,11 @@ on:
         type: boolean
         required: false
         default: false
+      enable_ltcg:
+        description: '开启上游全局链接优化（极限压小十来 MB，但每次链接多耗约 20 分钟；默认关闭以快速出包）'
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -23,36 +28,79 @@ concurrency:
 
 jobs:
   build:
-    name: Precheck & Package Windows App
-    runs-on: windows-latest
+    name: Build & Package Windows App (Cached L1-L6)
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 240
 
     steps:
-      - name: Checkout repository
+      - name: Checkout repository with submodules
         uses: actions/checkout@v7
         with:
-          fetch-depth: 0
-
-      - name: Setup Go (.dev-tools)
-        uses: actions/setup-go@v7
-        with:
-          go-version-file: .dev-tools/go.mod
+          fetch-depth: 50
+          submodules: recursive
 
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
           node-version: '24'
 
-      - name: Check FastWindow version and manifest consistency
-        run: go -C .dev-tools run ./cmd/run-actions --root .. version-check
+      - name: Check FastWindow version, manifest & packaging scripts
+        run: |
+          node scripts/fw-version.mjs --check
+          node --test "scripts/tests/*.test.mjs"
 
-      - name: Run unit tests (verify-unit)
-        run: go -C .dev-tools run ./cmd/run-actions --root .. verify-unit
+      - name: Setup toolchain & restore/build L1-L6 caches
+        id: setup
+        uses: ./.github/actions/setup-snow-shot-windows
+        with:
+          stage: build
+          enable_ltcg: ${{ inputs.enable_ltcg && 'true' || 'false' }}
 
-      - name: Build & stage raw Windows portable ZIP
+      - name: Build & stage audited raw Windows portable ZIP
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          throw 'Cloud Windows native build/packaging (static Qt 6.12 + vcpkg prebuilt cache + raw portable ZIP staging) is not wired yet. Refusing to upload an unbuilt placeholder package.'
+          $sw = [Diagnostics.Stopwatch]::StartNew()
+          pwsh -NoProfile -File scripts/package-fw-app.ps1 -OutDir release-raw-artifact
+          if ($LASTEXITCODE -ne 0) { throw "package-fw-app.ps1 failed ($LASTEXITCODE)" }
+          $sw.Stop()
+          Write-Host "[cache-audit] Release build & stage elapsed: $([math]::Round($sw.Elapsed.TotalSeconds, 1))s"
+
+      - name: Save L4 OCR & QR assets cache (on miss)
+        if: steps.setup.outputs.ocr-cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            artifacts/ocr-models-*
+            artifacts/qr-models-wechat
+            artifacts/snow-ocr-runtime-*.zip
+            artifacts/snow-ocr-runtime-*.published.sha256
+          key: ${{ steps.setup.outputs.ocr-cache-key }}
+
+      - name: Save L5 Cargo registry & git cache (on miss, preserve even on late failure)
+        if: (success() || failure()) && steps.setup.outputs.cargo-cache-hit != 'true' && steps.setup.outputs.cargo-cache-key != ''
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: ${{ steps.setup.outputs.cargo-cache-key }}
+
+      - name: Prune incremental build tree & inspect cache size
+        id: prune-build
+        if: (success() || failure()) && steps.setup.outputs.build-cache-hit != 'true' && steps.setup.outputs.build-cache-key != ''
+        shell: pwsh
+        run: |
+          pwsh -NoProfile -File scripts/ci-windows-cache-helper.ps1 -Action prune-build-for-cache
+          pwsh -NoProfile -File scripts/ci-windows-cache-helper.ps1 -Action report-dir-size -Path "build/snow-shot-msvc-release/cargo" -Label "L6-cargo-target"
+
+      - name: Save L6 incremental build tree cache (on miss, preserve compiled tree if snow_shot.exe built)
+        if: (success() || failure()) && steps.setup.outputs.build-cache-hit != 'true' && steps.prune-build.outputs.has_exe == 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: build/snow-shot-msvc-release
+          key: ${{ steps.setup.outputs.build-cache-key }}
 
       - name: Upload raw Windows app ZIP artifact
         uses: actions/upload-artifact@v7
@@ -64,7 +112,7 @@ jobs:
 
   publish:
     name: Pack Store ZIP, Verify & Publish
-    needs: build
+    needs: [build]
     permissions:
       contents: write
     uses: eucli-projects/fast-window-release-workflows/.github/workflows/release-fw-app.yml@main

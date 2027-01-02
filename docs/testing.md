@@ -30,13 +30,14 @@
 
 - **秒级文档门禁（`.github/workflows/doc-check.yml`）**：极薄复用 `eucli-projects/eucli-doc-manager` 共享工作流，每次推送与 PR 必跑。
 - **统一验证工作流（`.github/workflows/ci.yml`）**：忽略纯 `**/*.md` 文档变更，在 `ubuntu-latest` 与 `windows-latest` 双平台执行 `verify-all-local` 及 Go 竞态检测；并发组纳入 `github.event_name` 防止 push 与 PR 互取消。
-- **云端手动发版（`.github/workflows/release.yml`）**：纯 `workflow_dispatch` 手动触发，与日常 CI 解耦，对接 `eucli-projects/fast-window-release-workflows`。
+- **云端重型预热与缓存实测（`.github/workflows/build-windows-cache.yml`）**：纯 `workflow_dispatch` 手动触发，拆分为 `prepare-deps`（落盘 L1-L3：CMake / vcpkg Static / 静态 Qt 6.12）与 `build-and-stage`（落盘 L4-L6：OCR 资产 / Cargo 注册表 / 增量编译树并串联商店离线预演），与发布流共用 `.github/actions/setup-snow-shot-windows` 缓存层（由已实装门禁 `verify-build-cache` 守护互通契约）。
+- **云端手动发版（`.github/workflows/release.yml`）**：纯 `workflow_dispatch` 手动触发，与日常 CI 解耦，复用同一套 L1-L6 缓存并对接 `eucli-projects/fast-window-release-workflows`。
 
 ## 按仓占位入口裁剪与待办
 
-按纯原生 C++/Qt + Rust 桌面应用形态，已裁剪不适用的 `verify-extension-install` 与 `verify-frontend-governance`，保留以下 8 颗占位入口挂入 `verify-placeholders` 待业务改造阶段逐步实装摘牌：
+按纯原生 C++/Qt + Rust 桌面应用形态，已裁剪不适用的 `verify-extension-install` 与 `verify-frontend-governance`，并已实装摘牌 `verify-build-cache`，当前保留以下 7 颗占位入口挂入 `verify-placeholders` 待业务改造阶段逐步实装摘牌：
 
-- `verify-functional`、`verify-service-auth`、`verify-data-migration`、`verify-subprocess-safety`、`verify-security-policy`、`verify-build-cache`、`verify-path-centralization`、`verify-visual-tokens`。
+- `verify-functional`、`verify-service-auth`、`verify-data-migration`、`verify-subprocess-safety`、`verify-security-policy`、`verify-path-centralization`、`verify-visual-tokens`。
 
 ## 测试数据生成器
 

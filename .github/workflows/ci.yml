@@ -38,6 +38,7 @@ jobs:
         uses: actions/setup-go@v7
         with:
           go-version-file: .dev-tools/go.mod
+          cache-dependency-path: .dev-tools/go.sum
 
       - name: Setup Node.js (FastWindow version & manifest checks)
         uses: actions/setup-node@v7

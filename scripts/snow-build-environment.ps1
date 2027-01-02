@@ -257,6 +257,7 @@ function Get-SnowStaticQtLtcgEnabled {
         [ValidateSet("Debug", "Release")][string]$Configuration = "Release",
         [ValidateSet("x64", "arm64")][string]$Architecture = "x64"
     )
+    if ($env:SNOW_DISABLE_LTCG -eq '1') { return $false }
     # MSVC 14.51 ARM64 LTCG emits invalid stack-cookie return sequences.
     return $Configuration -ceq "Release" -and $Architecture -ceq "x64"
 }

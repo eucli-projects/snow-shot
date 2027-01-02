@@ -85,10 +85,11 @@
 | [verify-testdata](.dev-tools/cmd/verify-testdata/README.md) | 测试数据基线与端到端验收原子 | 造数目录核验、确定性字节指纹、`--append` 防重保旧、路径守卫与安全回收 |
 | [verify-repro-build](.dev-tools/cmd/verify-repro-build/README.md) | 可复现构建验收原子 | 双独立临时目录与缓存下的逐字节 SHA-256 一致核验与工作区零污染 |
 | [verify-benchmark](.dev-tools/cmd/verify-benchmark/README.md) | 性能基准验收原子 | 预热加多轮采样的中位数/P95 绝对阈值与基线回归双重门禁 |
+| [verify-build-cache](.dev-tools/cmd/verify-build-cache/README.md) | 云端构建缓存互通门禁原子（已实装） | 校验 Windows 云端预热流与发版流共享多层缓存键、覆盖全依赖指纹且零垃圾目录 |
 
 ### 五、按仓定制占位入口（`verify-placeholders`）
 
-下列 8 颗占位入口按纯原生 C++/Qt + Rust 桌面应用形态保留，接入 `verify-instances-local`，待后续业务改造阶段逐步实装摘牌：
+下列 7 颗占位入口按纯原生 C++/Qt + Rust 桌面应用形态保留（`verify-build-cache` 已实装摘牌），接入 `verify-instances-local`，待后续业务改造阶段逐步实装摘牌：
 
 | 占位入口 | 对应主题 | 处理方式 |
 | --- | --- | --- |
@@ -97,11 +98,9 @@
 | [verify-data-migration](.dev-tools/cmd/verify-data-migration/README.md) | 数据迁移与故障恢复安全 | 后续补齐便携数据与配置演进兼容验收后摘牌 |
 | [verify-subprocess-safety](.dev-tools/cmd/verify-subprocess-safety/README.md) | 子进程限流与进程树安全终止 | 后续补齐 OCR/MCP/Crashpad 子进程树回收验收后摘牌 |
 | [verify-security-policy](.dev-tools/cmd/verify-security-policy/README.md) | 安全策略判定验证 | 后续补齐路径守卫与凭据防泄露策略验收后摘牌 |
-| [verify-build-cache](.dev-tools/cmd/verify-build-cache/README.md) | 云端构建缓存配置与同仓互通 | 后续打通云端预制大件与快炒编译缓存互通门禁后摘牌 |
 | [verify-path-centralization](.dev-tools/cmd/verify-path-centralization/README.md) | 路径与文件名函数化归口 | 后续收敛新增适配层路径入口并加静态门禁后摘牌 |
 | [verify-visual-tokens](.dev-tools/cmd/verify-visual-tokens/README.md) | 视觉色号与间距设计令牌化 | 后续为新增桌面 UI 组件补齐设计令牌约束后摘牌 |
 
 ## 发布（Release）
 
-- **FastWindow 云端商店发布（纯手动触发）**：通过 `.github/workflows/release.yml` 手动触发（默认开启 `dry_run=true` 预演，底层复用 `eucli-projects/fast-window-release-workflows/.github/workflows/release-fw-app.yml@main`），零本机私有发布 CLI 依赖。
-- **当前状态**：商店清单（`fw-app.json`）、版本单一事实源（`release.json` + `scripts/fw-version.mjs`）与云端上架框架已就位；Windows 静态 Qt 与重型依赖的云端预构建打包流水线将在下一阶段专项打通。
+- **FastWindow 云端商店发布（纯手动触发）**：通过 `.github/workflows/release.yml` 手动触发（默认开启 `dry_run=true` 预演，底层复用 `eucli-projects/fast-window-release-workflows/.github/workflows/release-fw-app.yml@main`），零本机私有发布 CLI 依赖；并配有 `.github/workflows/build-windows-cache.yml` 与共享复合动作 `.github/actions/setup-snow-shot-windows` 实现 L1-L6 多层云端编译缓存跨流互通。

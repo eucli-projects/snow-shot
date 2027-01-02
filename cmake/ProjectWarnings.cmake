@@ -3,6 +3,8 @@ include_guard(GLOBAL)
 option(SNOW_ENABLE_CLANG_TIDY "Run clang-tidy while compiling C++ targets." OFF)
 option(SNOW_APPS_ENABLE_RELEASE_SIZE_OPTIMIZATION
     "Prefer smaller code in explicitly selected cold Snow Shot Release modules." OFF)
+option(SNOW_APPS_DISABLE_LTCG
+    "Disable MSVC /GL + /LTCG whole-program optimization while preserving /O2, /OPT:REF and /OPT:ICF." OFF)
 
 function(snow_msvc_arm64_requires_native_codegen output)
     # MSVC 19.51 ARM64 LTCG emitted GS-cookie epilogues without restoring LR.
@@ -21,7 +23,9 @@ function(snow_msvc_arm64_requires_native_codegen output)
     endif()
     string(TOLOWER "${_architecture}" _architecture)
     if(MSVC AND CMAKE_CXX_COMPILER_ID STREQUAL "MSVC" AND
-       _architecture MATCHES "^(arm64|aarch64)$")
+       (_architecture MATCHES "^(arm64|aarch64)$" OR
+        SNOW_APPS_DISABLE_LTCG OR
+        "$ENV{SNOW_DISABLE_LTCG}" STREQUAL "1"))
         set(${output} TRUE PARENT_SCOPE)
     else()
         set(${output} FALSE PARENT_SCOPE)

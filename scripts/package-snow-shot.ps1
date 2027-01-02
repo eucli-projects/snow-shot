@@ -721,7 +721,7 @@ $allowedSystemImports = @(
     "user32.dll",
     "userenv.dll",
     "uxtheme.dll",
-    "version.dll",
+    "version.dll", "wevtapi.dll",
     "windowscodecs.dll",
     "winhttp.dll",
     "winmm.dll",
