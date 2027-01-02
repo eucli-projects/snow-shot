@@ -2523,6 +2523,7 @@ target_link_libraries(snow_shot PRIVATE
     MINIZIP::minizip-ng
 )
 include("${CMAKE_CURRENT_SOURCE_DIR}/../cmake/SnowShotUpdates.cmake")
+include("${CMAKE_CURRENT_SOURCE_DIR}/../cmake/SnowShotFastWindow.cmake")
 if(WIN32)
     target_link_libraries(snow_shot PRIVATE dwmapi ole32 oleaut32 shell32 uuid)
 endif()

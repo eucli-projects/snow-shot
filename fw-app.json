@@ -8,5 +8,14 @@
     "windowsExecutable": "bin/snow_shot.exe",
     "icon": "snow_shot/resources/app-icon.svg"
   },
-  "commands": []
+  "commands": [
+    {
+      "id": "open-main",
+      "title": "打开 Snow Shot 主窗口"
+    },
+    {
+      "id": "open-settings",
+      "title": "打开 Snow Shot 设置"
+    }
+  ]
 }

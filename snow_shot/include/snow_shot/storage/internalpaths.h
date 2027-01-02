@@ -17,6 +17,8 @@ struct PathInputs {
     bool packaged = app::distribution::isStoreManaged();
     QString packageDirectory = packaged ? app::distribution::writableDataDirectory() : QString();
     QString legacyLocalData{};
+    QString explicitPortableDirectory{};
+    bool strictIsolated = false;
 };
 
 // Probing an existing selection must never create a missing profile.

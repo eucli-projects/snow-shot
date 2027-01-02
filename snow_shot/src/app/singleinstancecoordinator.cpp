@@ -46,6 +46,9 @@ QString instanceIdentity() {
                            QCoreApplication::applicationName();
     if (distribution::isStoreManaged())
         identityText += u'|' + distribution::installationIdentity();
+    const auto& layout = storage::storageLayout();
+    if (layout.strictIsolated && layout.portable() && !layout.defaultDirectory.isEmpty())
+        identityText += u'|' + layout.defaultDirectory.toCaseFolded();
     const QByteArray identity = identityText.toUtf8();
     return QString::fromLatin1(
         QCryptographicHash::hash(identity, QCryptographicHash::Sha256).toHex().left(24));
@@ -97,8 +100,13 @@ Ownership claimFile(QLockFile& file) {
 // The presence of the kernel object is the lease. Waiting on a mutex would
 // allow recursive acquisition on the same thread. Closing the last handle
 // also releases the lease on a crash, without a shared disk location.
+QString mutexNamespacePrefix() {
+    return storage::storageLayout().strictIsolated ? QStringLiteral("Local\\")
+                                                   : QStringLiteral("Global\\");
+}
+
 Ownership claimName(const QString& name, Reservation::Handle& lease) {
-    const auto object = QStringLiteral("Global\\") + name;
+    const auto object = mutexNamespacePrefix() + name;
     SetLastError(ERROR_SUCCESS);
     Reservation::Handle handle(
         CreateMutexExW(nullptr, reinterpret_cast<LPCWSTR>(object.utf16()), 0, SYNCHRONIZE));
@@ -166,7 +174,7 @@ const QLockFile& blockingLock(const Reservation& reservation) {
 
 bool primaryIsStarting(const QString& name, const QLockFile& ownership) {
 #ifdef Q_OS_WIN
-    const auto object = QStringLiteral("Global\\") + startupName(name);
+    const auto object = mutexNamespacePrefix() + startupName(name);
     Reservation::Handle marker(
         OpenMutexW(SYNCHRONIZE, FALSE, reinterpret_cast<LPCWSTR>(object.utf16())));
     if (marker)
