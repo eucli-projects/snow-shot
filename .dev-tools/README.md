@@ -24,6 +24,7 @@
 | [cmd/verify-repro-build/](cmd/verify-repro-build/README.md) | 双目录独立缓存逐字节 SHA-256 可复现构建验收原子 | 校验构建参数可复现性与工作区零污染时 |
 | [cmd/verify-benchmark/](cmd/verify-benchmark/README.md) | 预热多轮中位数/P95 与基线回归性能验收原子 | 验证绝对耗时上限或防止性能静默退化时 |
 | [cmd/verify-build-cache/](cmd/verify-build-cache/README.md) | 云端多层构建缓存互通与依赖覆盖静态门禁（已实装摘牌） | 校验预热流与发版流共享缓存键与指纹覆盖时 |
+| [general-verification-tools/](general-verification-tools/README.md) | 面向真实桌面产物的应用级黑盒验证插件目录（含 `verify-app-isolation`） | 执行真实桌面双开隔离与控制协议验收时 |
 
 ## 按仓定制占位入口
 

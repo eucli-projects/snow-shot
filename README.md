@@ -69,6 +69,8 @@
 | [跨平台动作执行器 (`run-actions`)](.dev-tools/cmd/run-actions/README.md) | 读取 `eucli-run.json` 顺序或有界并行编排薄封装动作，防循环调用并透传退出码 | 本地或云端 CI 触发组合验证动作时 |
 | [云端 CI 路由器 (`ci-route`)](.dev-tools/cmd/ci-route/README.md) | 将 `verify-all` / `verify-instances` 默认路由至云端 CI 并保留 `*-local` 离线兜底 | 调整云端验证路由或离线排障时 |
 | [测试数据生成器 (`eucli-testdata`)](.dev-tools/cmd/eucli-testdata/README.md) | 测试数据即代码命令行（`list` / `generate` / `clean`），外部目录注入与安全回收 | 日常开发、联调、压测与复现缺陷生成隔离数据时 |
+| [应用验证工具总目录 (`general-verification-tools/`)](.dev-tools/general-verification-tools/README.md) | 面向真实桌面产物的应用级黑盒验证原子集合 | 扩展或查阅实机验收工具时 |
+| [真实双开隔离自检 (`verify-app-isolation`)](.dev-tools/general-verification-tools/verify-app-isolation/README.md) | 拉起真实 `bin/snow_shot.exe` 双实例验收 `user-data/`、单实例转发、宿主快捷命令、覆写优先级与控制协议 | 本地或 Windows 云端编译/发布流执行实机隔离验收时 |
 
 ### 四、独立验证原子（`eucli-test-base@0.10.1` 纯标准库 Go）
 

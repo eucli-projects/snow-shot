@@ -1,0 +1,56 @@
+{
+  "profiles": {
+    "release": {
+      "build": {
+        "command": "pwsh",
+        "args": [
+          "-NoProfile",
+          "-File",
+          "scripts/package-fw-app.ps1",
+          "-OutDir",
+          "release-raw-artifact",
+          "-MirrorStageDir",
+          "artifacts/fw-portable-stage"
+        ]
+      },
+      "stageDir": "dist-app/v5-windows",
+      "files": [
+        { "from": "artifacts/fw-portable-stage/bin/snow_shot.exe", "to": "bin/snow_shot.exe" },
+        { "from": "artifacts/fw-portable-stage/bin/snow-shot-mcp.exe", "to": "bin/snow-shot-mcp.exe" },
+        { "from": "artifacts/fw-portable-stage/bin/crashpad_handler.exe", "to": "bin/crashpad_handler.exe" },
+        { "from": "artifacts/fw-portable-stage/bin/snow-shot-updater.exe", "to": "bin/snow-shot-updater.exe" },
+        { "from": "artifacts/fw-portable-stage/bin/__data_directory", "to": "bin/__data_directory" },
+        { "from": "artifacts/fw-portable-stage/bin/assets", "to": "bin/assets" },
+        { "from": "artifacts/fw-portable-stage/bin/audios", "to": "bin/audios" },
+        { "from": "artifacts/fw-portable-stage/share/snow-shot/licenses", "to": "share/snow-shot/licenses" },
+        { "from": "artifacts/fw-portable-stage/snow-shot-installation.json", "to": "snow-shot-installation.json" }
+      ]
+    },
+    "dev": {
+      "build": {
+        "command": "pwsh",
+        "args": [
+          "-NoProfile",
+          "-File",
+          "scripts/package-fw-app.ps1",
+          "-OutDir",
+          "release-raw-artifact-dev",
+          "-MirrorStageDir",
+          "artifacts/fw-portable-stage-dev"
+        ]
+      },
+      "stageDir": "dist-app/v5-windows-dev",
+      "files": [
+        { "from": "artifacts/fw-portable-stage-dev/bin/snow_shot.exe", "to": "bin/snow_shot.exe" },
+        { "from": "artifacts/fw-portable-stage-dev/bin/snow-shot-mcp.exe", "to": "bin/snow-shot-mcp.exe" },
+        { "from": "artifacts/fw-portable-stage-dev/bin/crashpad_handler.exe", "to": "bin/crashpad_handler.exe" },
+        { "from": "artifacts/fw-portable-stage-dev/bin/snow-shot-updater.exe", "to": "bin/snow-shot-updater.exe" },
+        { "from": "artifacts/fw-portable-stage-dev/bin/__data_directory", "to": "bin/__data_directory" },
+        { "from": "artifacts/fw-portable-stage-dev/bin/assets", "to": "bin/assets" },
+        { "from": "artifacts/fw-portable-stage-dev/bin/audios", "to": "bin/audios" },
+        { "from": "artifacts/fw-portable-stage-dev/share/snow-shot/licenses", "to": "share/snow-shot/licenses" },
+        { "from": "artifacts/fw-portable-stage-dev/snow-shot-installation.json", "to": "snow-shot-installation.json" }
+      ]
+    }
+  }
+}

@@ -7,10 +7,11 @@
 ## 分层逻辑架构
 
 1. **零污染支撑层（`.dev-tools/common/`）**：提供自隔离会话、哨兵目录、端口预占、跨平台进程树清扫、活动看门狗超时、零污染快照比对、性能基准与确定性造数引擎。
-2. **独立验证原子层（`.dev-tools/cmd/verify-*`）**：覆盖静态 Go Lint、脱敏密钥扫描、严格一跳文档体检、单一事实源版本核验、多栈 Rust/TS/Python Lint 配置基线、硬编码超时基线、测试体系元自检、自隔离探针、造数验收、可复现构建与性能基准；同级原子禁止互相导入，公共逻辑统一收口在 `common/`。
+2. **独立验证原子层（`.dev-tools/cmd/verify-*` 与 `.dev-tools/general-verification-tools/verify-*`）**：纯 Go 底座覆盖静态 Go Lint、脱敏密钥扫描、严格一跳文档体检、单一事实源版本核验、多栈 Rust/TS/Python Lint 配置基线、硬编码超时基线、云端构建缓存互通、测试体系元自检、自隔离探针、造数验收、可复现构建与性能基准；应用级黑盒自检原子 `.dev-tools/general-verification-tools/verify-app-isolation/` 面向真实打包后的 `bin/snow_shot.exe` 执行双实例并发隔离、控制协议、单实例转发与四级覆写优先级实测；同级 Go 原子禁止互相导入，公共逻辑统一收口在 `common/`。
 3. **动作编排与云端路由（`eucli-run.json` + `run-actions` + `ci-route`）**：
-   - 本地日常快检：`go -C .dev-tools run ./cmd/run-actions --root .. verify-fast`（并行只读静态门禁 + 底座单测与版本核验单测）；
-   - 本地全量兜底：`go -C .dev-tools run ./cmd/run-actions --root .. verify-all-local`；
+   - 本地日常快检：`go -C .dev-tools run ./cmd/run-actions --root .. verify-fast`（并行只读静态门禁 + 底座、脚本、配方与 `verify-app-isolation` 单元测试）；
+   - 本地全量兜底：`go -C .dev-tools run ./cmd/run-actions --root .. verify-all-local`（不触发 C++ 重编）；
+   - 真机应用双开隔离验收：`go -C .dev-tools run ./cmd/run-actions --root .. atom-verify-app-isolation`（或显式传 `--app-dir <便携装配目录>`，需已有构建产物）；
    - 重型全量默认云端路由：`go -C .dev-tools run ./cmd/run-actions --root .. verify-all`（经 `ci-route` 接管或触发 GitHub Actions）。
 
 ## 外来大仓适配边界（旧账封存、新账严管）
@@ -29,9 +30,9 @@
 ## 云端双轨轻重分离
 
 - **秒级文档门禁（`.github/workflows/doc-check.yml`）**：极薄复用 `eucli-projects/eucli-doc-manager` 共享工作流，每次推送与 PR 必跑。
-- **统一验证工作流（`.github/workflows/ci.yml`）**：忽略纯 `**/*.md` 文档变更，在 `ubuntu-latest` 与 `windows-latest` 双平台执行 `verify-all-local` 及 Go 竞态检测；并发组纳入 `github.event_name` 防止 push 与 PR 互取消。
-- **云端重型预热与缓存实测（`.github/workflows/build-windows-cache.yml`）**：纯 `workflow_dispatch` 手动触发，拆分为 `prepare-deps`（落盘 L1-L3：CMake / vcpkg Static / 静态 Qt 6.12）与 `build-and-stage`（落盘 L4-L6：OCR 资产 / Cargo 注册表 / 增量编译树并串联商店离线预演），与发布流共用 `.github/actions/setup-snow-shot-windows` 缓存层（由已实装门禁 `verify-build-cache` 守护互通契约）。
-- **云端手动发版（`.github/workflows/release.yml`）**：纯 `workflow_dispatch` 手动触发，与日常 CI 解耦，复用同一套 L1-L6 缓存并对接 `eucli-projects/fast-window-release-workflows`。
+- **统一验证工作流（`.github/workflows/ci.yml`）**：忽略纯 `**/*.md` 文档变更，在 `ubuntu-latest` 与 `windows-latest` 双平台执行 `verify-all-local`（含 `atom-test-verify-app-isolation` 与 `fw-app.build.json` 配方单测，不触发耗时 C++ 编译）及 Go 竞态检测；并发组纳入 `github.event_name` 防止 push 与 PR 互取消。
+- **云端重型预热与缓存实测（`.github/workflows/build-windows-cache.yml`）**：纯 `workflow_dispatch` 手动触发，完成 L1-L6 缓存装配便携包后，立即对 `artifacts/snow-shot-<version>-portable-stage` 执行 `verify-app-isolation` 实机双开验收，通过后上传产物并串联 FastWindow 商店离线预演（`dry_run: true`）；与发布流共用 `.github/actions/setup-snow-shot-windows` 缓存层（由 `verify-build-cache` 静态门禁守护）。
+- **云端手动发版（`.github/workflows/release.yml`）**：纯 `workflow_dispatch` 手动触发，与日常 CI 解耦，复用同一套 L1-L6 缓存；在上传 `fw-app-raw` 并进入商店发布作业前强制执行 `verify-app-isolation` 真机隔离门禁，不通过立即快速失败。
 
 ## 按仓占位入口裁剪与待办
 

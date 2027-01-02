@@ -1,7 +1,8 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [string]$OutDir = 'release-raw-artifact',
     [string]$StageDir = '',
+    [string]$MirrorStageDir = '',
     [ValidateRange(1, 256)][int]$Parallelism = 0,
     [switch]$SkipBuild
 )
@@ -185,6 +186,27 @@ $reservedTopDirs = @('data', 'package', 'webview2')
 foreach ($entry in @(Get-ChildItem -LiteralPath $resolvedStage -Force)) {
     if ($entry.Name.ToLowerInvariant() -in $reservedTopDirs) {
         throw "Portable stage contains FastWindow reserved top-level entry '$($entry.Name)' without exemption."
+    }
+}
+
+if (-not [string]::IsNullOrWhiteSpace($MirrorStageDir)) {
+    $resolvedMirror = Resolve-FromRepo $MirrorStageDir
+    $mirrorNorm = $resolvedMirror.TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
+    $stageNorm = $resolvedStage.TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
+    $repoNorm = $repoRoot.TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
+    if ($mirrorNorm -ieq $repoNorm) {
+        throw "Refusing to reset repository root as MirrorStageDir: $resolvedMirror"
+    }
+    if ($mirrorNorm -ieq $stageNorm -or
+        $stageNorm.StartsWith($mirrorNorm + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
+        throw "MirrorStageDir cannot equal or contain the source stage directory: $resolvedMirror"
+    }
+    if (Test-Path -LiteralPath $resolvedMirror) {
+        Remove-Item -LiteralPath $resolvedMirror -Recurse -Force
+    }
+    New-Item -ItemType Directory -Force -Path $resolvedMirror | Out-Null
+    foreach ($item in @(Get-ChildItem -LiteralPath $resolvedStage -Force)) {
+        Copy-Item -LiteralPath $item.FullName -Destination $resolvedMirror -Recurse -Force
     }
 }
 

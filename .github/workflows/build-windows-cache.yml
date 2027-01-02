@@ -50,6 +50,7 @@ jobs:
         run: |
           node scripts/fw-version.mjs --check
           node --test "scripts/tests/*.test.mjs"
+          node --test .dev-tools/general-verification-tools/verify-app-isolation/run.test.mjs
 
       - name: Setup toolchain & restore/build caches
         id: setup
@@ -69,8 +70,17 @@ jobs:
           $sw.Stop()
           Write-Host "[cache-audit] Full package-fw-app.ps1 elapsed: $([math]::Round($sw.Elapsed.TotalSeconds, 1))s"
 
-      - name: Save L4 OCR & QR assets cache (on miss)
-        if: ${{ !inputs.skip_build && steps.setup.outputs.ocr-cache-hit != 'true' }}
+      - name: Verify FastWindow v5 app isolation & control protocol
+        if: ${{ !inputs.skip_build }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ver = (Get-Content release.json -Raw | ConvertFrom-Json).version
+          node .dev-tools/general-verification-tools/verify-app-isolation/run.mjs --app-dir "artifacts/snow-shot-$ver-portable-stage"
+          if ($LASTEXITCODE -ne 0) { throw "verify-app-isolation failed ($LASTEXITCODE)" }
+
+      - name: Save L4 OCR & QR assets cache (on miss, preserve even on late failure)
+        if: ${{ (success() || failure()) && !inputs.skip_build && steps.setup.outputs.ocr-cache-hit != 'true' && steps.setup.outputs.ocr-cache-key != '' }}
         uses: actions/cache/save@v6
         with:
           path: |
@@ -119,7 +129,7 @@ jobs:
     needs: [build-and-stage]
     if: ${{ !inputs.skip_build && inputs.run_store_dry_run }}
     permissions:
-      contents: read
+      contents: write
     uses: eucli-projects/fast-window-release-workflows/.github/workflows/release-fw-app.yml@main
     with:
       app_dir: '.'
